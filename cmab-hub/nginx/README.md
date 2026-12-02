@@ -40,7 +40,7 @@
 | CMC 质量分析看板 | ✅ `/qap/` | ✅ `cmab_access_token` | ⏳ 代码已就绪，待首次部署；5140/8040 只听本机 | `deploy/linux/45_qap.sh` |
 | 成本模型 | ⬜ 未纳入（注册表 planned） | ⬜ | ⬜ | — |
 
-上游一律写 `localhost` 不写 `127.0.0.1`（Mac 上 Vite dev 只听 IPv6）。
+上游地址应与该服务的实际监听一致。既有部分 Mac Vite 服务使用 `localhost`；HR 明确只听 IPv4 回环，因此其代理使用 `127.0.0.1`。
 
 ## Mac 本地（已完成 2026-08-17）
 
@@ -74,3 +74,9 @@ cd /opt/cmab-hub && git pull && cd frontend && pnpm build     # 静态包立即�
 ## 2026-10-10 Mac运维看板模拟预览
 
 `/ops/` → 本机5125静态模拟预览；`/ops/api/` → 8025（真实API尚未启动），公开health路径返回404。当前Mac在用frontend/dist已更新，真实nginx -t通过并平滑reload，监听地址保持；没有执行Linux发布。SYS_ADMIN入口规则已检查，真实账号磁贴点击尚未验收。监控前端由 `com.qingcheng.cmc-platform-monitor.frontend` LaunchAgent托管；配置、备份和真实数据未接入范围以monitor/docs/DEPLOYMENT.md为准。
+
+## 2026-12-02 HR 本机接入
+
+增加人事管理注册项，HR_SPECIALIST / ATTENDANCE_MANAGER 可见，SYS_ADMIN 沿用全可见规则；下游后端独立验签和执行人员/部门权限。新增 /hr → /hr/，/hr/api/ → 127.0.0.1:8035/api/，/hr/ → 127.0.0.1:5135/hr/。本机 HR 两服务由其项目 LaunchAgent 托管，数据使用独立持久试用库；正式 HR 库和 Linux 未部署。
+
+本机 Hub 已重新构建并平滑 reload，页面、静态资源、HR 和 MDM 健康接口通过；匿名业务访问正确返回 401。MDM 原有版本不匹配已在用户授权备份/恢复验证后修复。真实管理员同源进入 HR 名册和审计查询已通过，人事磁贴已启用 live 并标为试用；首个人事账号由用户自行创建账号/密码并分配 HR_SPECIALIST。会话母本未修改。
