@@ -1,12 +1,14 @@
 .PHONY: help up down logs logs-be logs-fe migrate db-status seed reset-db test-be test-be-dev lint-be lint-fe gen-types docs-extract docs-check backup restore check-schema
 
 COMPOSE := docker compose -f deploy/docker-compose.dev.yml
+NATIVE := python3 scripts/mac_services.py
+TOOLS := $(NATIVE) exec -- docker compose -f "$(CURDIR)/deploy/docker-compose.dev.yml" run --rm --no-deps -T backend
 
 help:
 	@echo "CMAB MDM Portal - 常用命令"
 	@echo ""
-	@echo "  make up          启动所有 dev 服务"
-	@echo "  make down        停止所有服务"
+	@echo "  make up / down   启停 Mac 原生前后端（数据库/Redis 保持不动）"
+	@echo "  make local-status / local-restart   查看 / 重启 Mac 前后端"
 	@echo "  make logs        查看所有日志"
 	@echo "  make logs-be     仅看后端日志"
 	@echo "  make logs-fe     仅看前端日志"
@@ -15,7 +17,7 @@ help:
 	@echo "  make seed        加载种子数据（仅 baseline：权限/角色/用户/示例 substance）"
 	@echo "  make seed-demo   加载 baseline + 演示数据集（项目/里程碑/团队/跨域绑定，幂等）"
 	@echo "  make reset-db    重置数据库（⚠️ 删除全部数据）"
-	@echo "  make shell-be    进入后端容器 shell"
+	@echo "  make shell-be    进入带本机配置的后端 shell（Python 用 .venv/bin/python）"
 	@echo "  make shell-db    进入数据库 psql"
 	@echo "  make test-be     运行后端测试"
 	@echo "  make lint-be     后端代码检查"
@@ -31,7 +33,7 @@ help:
 	@echo "  make check-schema 对比 DB schema 与 V1.1 DM 设计基线（CSV CI 门禁）"
 
 up:
-	$(COMPOSE) up -d --build
+	$(NATIVE) start
 	@echo ""
 	@echo "✓ 服务已启动"
 	@echo "  前端：       http://localhost:15173"
@@ -39,28 +41,42 @@ up:
 	@echo "  API 文档：   http://localhost:18000/api/v1/docs"
 
 down:
-	$(COMPOSE) down
+	$(NATIVE) stop
+
+.PHONY: local-prepare local-start local-stop local-restart local-status
+local-prepare:
+	$(NATIVE) prepare
+local-start: up
+local-stop: down
+local-restart:
+	$(NATIVE) restart
+local-status:
+	$(NATIVE) status
+
+.PHONY: test-mac-services
+test-mac-services:
+	python3 scripts/test_mac_services.py
 
 logs:
-	$(COMPOSE) logs -f --tail=100
+	tail -n 100 -f .local/mac/logs/*.log
 
 logs-be:
-	$(COMPOSE) logs -f --tail=100 backend
+	tail -n 100 -f .local/mac/logs/backend.*.log
 
 logs-fe:
-	$(COMPOSE) logs -f --tail=100 frontend
+	tail -n 100 -f .local/mac/logs/frontend.*.log
 
 migrate:
 	bash scripts/upgrade_local_db.sh
 
 db-status:
-	$(COMPOSE) run --rm --no-deps -T backend python -m app.scripts.db_release --environment mac --expected-host postgres --expected-port 5432 --expected-database cmab_mdm --counts
+	$(NATIVE) exec -- .venv/bin/python -m app.scripts.db_release --environment mac --expected-host 127.0.0.1 --expected-port 15432 --expected-database cmab_mdm --counts
 
 seed:
-	$(COMPOSE) exec backend python -m app.scripts.seed_data
+	$(NATIVE) exec -- .venv/bin/python -m app.scripts.seed_data
 
 seed-demo:
-	$(COMPOSE) exec backend python -m app.scripts.seed_data --demo
+	$(NATIVE) exec -- .venv/bin/python -m app.scripts.seed_data --demo
 
 reset-db:
 	@echo "⚠️ 这将删除所有数据。3 秒后开始..."
@@ -75,24 +91,24 @@ reset-db:
 	@echo "✓ 数据库已重置并加载种子数据"
 
 shell-be:
-	$(COMPOSE) exec backend bash
+	$(NATIVE) exec -- bash
 
 shell-db:
 	$(COMPOSE) exec postgres psql -U cmab_app -d cmab_mdm
 
 test-be:
-	$(COMPOSE) exec backend bash scripts/run_tests.sh -v
+	$(TOOLS) bash scripts/run_tests.sh -v $(TEST_ARGS)
 
-# 旧策略：直接打 dev 服务(8000/cmab_mdm)，会受 dev 数据漂移影响；仅快速本地调试用
+# 禁止通过原生/容器开发服务运行 pytest；保留旧命令名以明确拒绝误用。
 test-be-dev:
-	$(COMPOSE) exec backend pytest -v
+	@echo "禁止在真实开发库运行测试；请使用 make test-be（隔离 cmab_test）"; exit 1
 
 lint-be:
-	$(COMPOSE) exec backend ruff check .
-	$(COMPOSE) exec backend mypy app
+	$(TOOLS) ruff check .
+	$(TOOLS) mypy app
 
 lint-fe:
-	$(COMPOSE) exec frontend pnpm lint
+	cd frontend && pnpm lint
 
 gen-types:
 	cd frontend && pnpm gen:api
@@ -122,16 +138,10 @@ jwt-keys:
 	@bash scripts/gen_jwt_keys.sh
 
 # ============== schema 一致性 CI 门禁（P4.D-3） ==============
-# 把 scripts/ + docs/ 临时拷到 backend 容器，连容器内 DATABASE_URL_SYNC 跑
-# 注意：docker cp 进已存在目录会嵌套，所以每次先 rm 清空
+# 使用本机生效配置只读检查，不依赖常驻后端容器
 check-schema:
-	@docker exec cmab-mdm-backend rm -rf /tmp/csv_check 2>/dev/null || true
-	@docker cp scripts/csv cmab-mdm-backend:/tmp/csv_check
-	@docker cp docs/CMAB_MDM_Portal_数据模型设计文档_V1_1.md cmab-mdm-backend:/tmp/csv_check/dm_v1_1.md
-	@$(COMPOSE) exec -T -e DM_MD_OVERRIDE=/tmp/csv_check/dm_v1_1.md \
-	    -e DATABASE_URL_SYNC=postgresql://postgres:__REDACTED_POSTGRES_DBA_PASSWORD__@postgres:5432/cmab_mdm \
-	    backend python -B /tmp/csv_check/check_schema_alignment.py
-	@docker exec cmab-mdm-backend rm -rf /tmp/csv_check
+	DM_MD_OVERRIDE="$(CURDIR)/docs/CMAB_MDM_Portal_数据模型设计文档_V1_1.md" \
+	    $(NATIVE) exec -- .venv/bin/python -B "$(CURDIR)/scripts/csv/check_schema_alignment.py"
 
 restore:
 	@if [ -z "$(F)" ]; then echo "用法：make restore F=<dump-file>（在 backups/ 下）"; exit 1; fi

@@ -141,12 +141,25 @@ export const HUB_APPS: HubApp[] = [
     description: '温湿度分布验证工具箱；验证台账与设备验证档案陆续上线',
     icon: 'audit',
     path: '/qv/',
-    requires: 'authenticated', // 2026-09-11：验证部平台后端已强制 MDM 登录（任何有效账号可用），要收紧到 QV_* 角色需两边一起改（见该项目 CLAUDE.md「登录鉴权」）
+    // 2026-12-02 负责人确认收紧：仅验证部四角色（SYS_ADMIN 永远可见）。须与验证部平台后端
+    // backend/.env 的 QV_ALLOWED_ROLES 保持一致，两边一起改（见该项目 CLAUDE.md「登录鉴权」）。
+    requires: ['QV_ADMIN', 'QV_ENGINEER', 'QV_REVIEWER', 'QV_VIEWER'],
     status: 'live',
     color: '#2f54eb',
   },
   // 注册顺序随运维磁贴前移；按用户权限过滤后连续排列。
   { id: 'water', name: '制药用水看板', description: '纯化水、注射用水与纯蒸汽检验结果、趋势和来源追溯', icon: 'line-chart', path: '/water/', requires: ['CMC_WATER_VIEWER', 'CMC_WATER_EXPORTER'], status: 'live', color: '#167d9a' },
+  {
+    id: 'hr',
+    name: '人事管理',
+    description: '人员名册、Excel 导入与操作追溯',
+    icon: 'team',
+    path: '/hr/',
+    requires: ['HR_SPECIALIST', 'ATTENDANCE_MANAGER'],
+    status: 'live',
+    badge: '试用',
+    color: '#24635c',
+  },
   {
     id: 'cost',
     name: '成本模型',

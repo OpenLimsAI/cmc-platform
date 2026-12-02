@@ -1,6 +1,6 @@
 # CMC 数据平台 数据库标准操作流程（SOP）
 
-> 适用范围：本仓库管理的 4 个库 + cmab_mdm 的所有**结构变更**（schema/表/列/索引/约束/视图/函数）。
+> 适用范围：本项目已接入数据库及 cmab_mdm 转发入口的**结构变更**（schema/表/列/索引/约束/视图/函数），以 dbmig/环境配置及 README 清单为准；mabtech_hr 独立链已实现并通过临时库验证，既有实例建库/发布另行实施。
 > 不适用：纯数据 INSERT/UPDATE/DELETE、应用代码里的 SQL 查询。
 
 ---
@@ -10,7 +10,7 @@
 ```
                  ┌────────────────────────────────────┐
                  │  GitHub: qingcheng81/                │
-                 │  cmc-schema-migrations (private)     │  ← 4 库的单一真理
+                 │  cmc-schema-migrations (private)     │  ← 已接入库的迁移来源
                  └──────────────┬───────────────────────┘
                       git push  │  git pull
             ┌───────────────────┴────────────────────┐
@@ -24,13 +24,16 @@
      └──────────────┘   ssh -p 13568 ...      └────────────────┘
 ```
 
-**每个库的归属：**
+**当前已接入库的归属：**
 
 | 库 | 实例 | 谁管 |
 |---|---|---|
 | cmc_rd / cmc_analytics / cmc_data_platform | rd_pg | **本仓库**（`dbmig <库>`）|
-| cmc_gmp | gmp_pg | **本仓库**（`dbmig cmc_gmp`）|
+| cmc_gmp / cmab_qv | gmp_pg | **本仓库**（分别使用对应库名）|
+| cmc_analytics_training | rd_pg | **本仓库**，共用 cmc_analytics 的结构迁移链，数据隔离 |
 | cmab_mdm | mdm_pg | **cmab-mdm-platform app**（`dbmig cmab_mdm` 转发，autogenerate）|
+
+**mabtech_hr 执行边界（D15）**：独立链已接入本项目，首个版本 hr_0001_personnel，不转发到 MDM。必须明确 HR_PG_HOST/PORT/USER/PASSWORD；Mac 15432 与 Linux 5433 不同，不回落 RD。既有 mdm_pg 下新库/角色尚未准备，不能把隔离测试当作正式迁移完成；执行前核对目标、专用运行角色、备份恢复和发布版本。建库与角色准备按获授权的实施计划，结构使用 `./dbmig mabtech_hr upgrade hr_0001_personnel`，后续检查 current/最小权限及应用。初始版本不自动删除历史降级。详见 README 的 HR 章节。
 
 **铁律**：所有结构变更 → 写 Alembic migration → 落地测试 → push → 另一端 `dbmig <库> upgrade head`。
 **永远不要**用 `psql -c "ALTER TABLE..."` 直接改库。
@@ -201,3 +204,7 @@ createdb <库>                         # 或 docker exec ... createdb
 | 进数据库 | `docker exec -it <实例> psql -U postgres -d <库>` | `psql -h127.0.0.1 -p <端口> -U postgres -d <库>` 或 `sudo -u postgres psql -p <端口> -d <库>` |
 | 实例→端口 | rd_pg=5432, gmp_pg=5434, cmab=15432 | rd_pg=5432, gmp_pg=5434, mdm_pg=5433 |
 | 连接凭据 | `.env` 共享（postgres / 统一密码 / 端口按库）；Mac↔Linux 通用 | 同左 |
+
+### HR 排班增量版本（2026-12-02）
+
+hr_0002_schedule 衔接 hr_0001_personnel，新增 schedule_week、schedule_revision、table_preference 三表，保留既有七表内容及权限；修订只追加，不自动降级删除。应用及迁移在合成隔离库通过 85 项后端/数据库与 10 项浏览器验证，另校验从 0001 升级时旧表内容不变。2026-12-02 获用户明确授权后，本机独立持续试用库已完成备份、无网络临时库完整恢复及增量验证，再通过 `./dbmig mabtech_hr upgrade hr_0002_schedule` 升级；354 名员工、七张旧表全部内容及序列保持。新三表初始为空，修订保护及运行角色授权已核对。HR 前后端已启用新版，备份和报告在 HR 项目 `.local/backups/schedule-20261202-194512/`。既有 mdm_pg 下正式 HR 库仍未创建，Linux 未发布。

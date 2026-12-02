@@ -17,15 +17,21 @@ CMAB MDM Portal —— 生物制药 CMC 主数据平台,五域:SRS(物质)/PRS(�
 - **禁止运行任何会灌 demo 或重置库的命令**:`make seed-demo`、`make seed --demo`、`make reset-db`、`app.scripts.seed_real_demo` 等——除非用户**明确**要求。`make seed`(基线种子)同样先确认。
 - **测试只能走 `make test-be`**(隔离 `cmab_test` 库)。**绝对禁止** `make test-be-dev` 或在容器里直跑 `pytest`——会打到 dev 库 `cmab_mdm`,污染真实物料/设备数据。
 
-## 工具链全在 Docker 容器里
+## Mac 运行与工具链（2026-12-02 起）
 
-ruff / mypy / eslint / pytest / alembic **都不装在宿主机**,只在容器内。一律通过 `make`(底层 `docker compose -f deploy/docker-compose.dev.yml exec`)或 `docker exec <容器名> ...` 调用,不要在宿主机直接跑这些命令。容器名:`cmab-mdm-backend` / `cmab-mdm-frontend` / `cmab-mdm-postgres` / `cmab-mdm-redis`。
+- 日常前后端在 Mac 原生运行：Python 3.12 `backend/.venv` + Node.js/pnpm/Vite，由 `com.qingcheng.cmab-mdm.backend/frontend` LaunchAgent 托管，仅监听 `127.0.0.1:18000/15173`，经 Hub `/mdm/` 访问。数据库/Redis 保留既有 Docker 容器与数据卷；Linux 原生部署方式不变。
+- `make up/down`（等同 `local-start/local-stop`）只启停原生前后端，不操作数据库/Redis；另有 `local-restart/local-status`。日志在 `.local/mac/logs/`。
+- 生效本机配置唯一入口为 `.local/mac/backend-env.json`（权限 600、Git 忽略），首次 `make local-prepare` 从旧后端生效设置迁入，仅转换数据库/Redis 地址和必要文件路径，后续调用不会覆盖。密钥、账号、会话和身份配置不打印、不提交、不放入 plist。原 `backend/.env` 不再是 Mac 原生服务的配置入口；Linux 仍使用其原配置。
+- 业务后端测试仍必须 `make test-be`，按需 `make test-be TEST_ARGS='tests/test_x.py -q'`。它从本机私密配置传递凭据到一次性工具容器，再走 `scripts/run_tests.sh`：只使用 `cmab_test` / 8001 / Redis db15。禁止在宿主机直接 pytest，禁止 `test-be-dev`。后端 Ruff/mypy 继续通过 `make lint-be` 的一次性容器；前端通过本机 pnpm 做 lint/构建。
+- 服务控制脚本的标准库回归可用 `make test-mac-services`，不导入业务应用、不访问数据库。
+- `deploy/docker-compose.dev.yml` 的 backend/frontend 在 tools profile，默认 Compose 不启动它们。常驻应用容器不再需要；后端工具镜像按既有 uv.lock 安装，测试结束删除临时容器。首次构建工具镜像用 `docker compose -f deploy/docker-compose.dev.yml build backend`。
+- Mac 迁移仍用 `make migrate`：原生目标预检、停止原生后端、备份 Docker 数据库、显式 Alembic 迁移、字段/计数核验及恢复原生服务。不得因为切换进程而执行迁移、seed 或重置。
 
 ## 常用命令
 
 ```bash
-make up / down / logs-be / logs-fe   # 起停/看日志
-make migrate          # alembic upgrade head(容器内)
+make up / down / logs-be / logs-fe   # 原生前后端起停/日志，数据库与 Redis 不动
+make migrate          # 本机目标预检、备份、显式迁移和原生后端恢复
 make seed             # 基线种子数据;make seed-demo 带演示数据
 make test-be          # ✅ 跑后端测试(见下方坑)
 make lint-be          # ruff check . && mypy app
@@ -37,9 +43,9 @@ make docs-check       # CI 文档一致性校验
 
 ## 测试(关键坑)
 
-- **永远用 `make test-be`**,不要在容器里直接 `pytest`。`make test-be` 走 `scripts/run_tests.sh`:重建独立测试库 `cmab_test` + 8001 端口测试服务 + redis db15,与 dev 数据隔离。
-- `make test-be-dev`(直跑 `pytest`)会打到 **dev 库 `cmab_mdm`**,造成数据漂移、且缺 seed 用户时登录 fixture 报 401。仅在明知后果时用。
-- 单测:`make test-be ARGS` 不支持,直接 `docker exec cmab-mdm-backend bash scripts/run_tests.sh tests/test_x.py::test_y` 或在隔离环境下传参给 run_tests.sh。
+- **永远用 `make test-be`**，它在一次性容器内走 `scripts/run_tests.sh`，使用独立测试库 `cmab_test` + 8001 端口测试服务 + Redis db15，与真实开发数据隔离。
+- `make test-be-dev` 已明确拒绝执行；宿主或普通应用容器直跑 pytest 都可能连接真实库，禁止使用。
+- 单测：`make test-be TEST_ARGS='tests/test_x.py::test_y'`，仍经完整隔离入口。
 - pytest 配置 `asyncio_mode=auto`,测试文件 `test_*.py`,放 `backend/tests/`。
 
 ## 数据库变更
@@ -56,7 +62,7 @@ make docs-check       # CI 文档一致性校验
 
 ## 前端代码约定
 
-- 包管理器 **pnpm**(禁 npm)。依赖装在容器内:宿主 `pnpm install` + `docker exec -e CI=1 cmab-mdm-frontend pnpm install`;坏了重启容器。
+- 包管理器 **pnpm**（禁 npm）。Mac 前端依赖在宿主机执行 `pnpm install --frozen-lockfile`；前端 lint/类型/构建也在宿主执行。
 - API 类型由 `make gen-types` 从后端 OpenAPI 生成到 `src/api/schema.d.ts`,不要手改。
 - eslint `--max-warnings 0`,提交前需零告警。
 
@@ -72,14 +78,14 @@ make docs-check       # CI 文档一致性校验
 
 ## 端口与账号(dev)
 
-- 宿主端口:前端 15173 / 后端 18000 / postgres 15432 / redis 16379(可被 `HOST_*_PORT` 覆盖)。
+- Mac 原生前端 15173 / 后端 18000，仅回环监听，固定端口，冲突报错；Docker PostgreSQL 15432 / Redis 16379 保持既有映射。
 - dev 种子账号:`admin/__REDACTED_SEED_PASSWORD_1__`、`qingcheng/__REDACTED_SEED_PASSWORD_2__`、`researcher/__REDACTED_SEED_PASSWORD_5__`、`qa_reviewer/__REDACTED_SEED_PASSWORD_3__`、`readonly/__REDACTED_SEED_PASSWORD_4__`。
 
 ## 靶点域（tgt / ref.molecule_target）
 
 - 靶点域设计决策见 `docs/decisions/2026-08-17-target-domain.md`，**开发前必读**（7 项拍板决策 + PoC 实测结论 + 一期改动边界）。PoC 产物在 `poc/target_prefill/`。
 - 一期已落地（2026-08-18，migration 0050/0051）：靶点字段按 UniProt 标准自动维护（无自定义类型/定位枚举）；`tgt.target` / `tgt.target_source_snapshot` / `ref.molecule_target`；后端 `app/domains/target/`（`prefill.py` 为链路纯逻辑）+ `api/v1/targets.py`；前端 `src/modules/targets/`；外部只读 HTTP 封装 `app/shared/http_client.py`（httpx+tenacity，域名白名单）。
-- 新权限码 `target:{create,read,update,approve}`：dev/prod 库用 `python -m app.scripts.seed_target_permissions` 幂等补齐（禁重跑 make seed）。
+- 新权限码 `target:{create,read,update,approve}`：dev/prod 库用 `python -m app.scripts.seed_target_permissions`（Mac 使用 `python3 scripts/mac_services.py exec -- .venv/bin/python -m app.scripts.seed_target_permissions`） 幂等补齐（禁重跑 make seed）。
 - 批量预填：`python -m app.scripts.prefill_targets --inn <INN...> --out data/target_prefill`（离线出 prefill_form.json + summary.md/csv，人工在表单核对录入；Mac 上加 `--no-proxy`）；录完后 `--attach-snapshots` 回填快照。测试用 MockTransport 打桩，不许真出网。
 
 ## 会话策略 / 自动登出（2026-09-04 起，migration 0054）
@@ -105,9 +111,8 @@ make docs-check       # CI 文档一致性校验
 - **不加「用途类型」字段**（生产/检验设备）：与现有 5 分类重叠。冰箱等归通用/公用，分级规则按分类区分即可。
 - **导入设备部台账**（受控表单 SMP-PES-001-F13，各部门一份，格式一致）：
   ```bash
-  docker cp 台账.xlsx cmab-mdm-backend:/tmp/l.xlsx
-  docker exec cmab-mdm-backend python -m app.scripts.import_equipment_excel \
-    --xlsx /tmp/l.xlsx --dry-run --department 生产一部 --site 南楼 --report /tmp/r.csv
+  python3 scripts/mac_services.py exec -- .venv/bin/python -m app.scripts.import_equipment_excel \
+    --xlsx /绝对路径/台账.xlsx --dry-run --department 生产一部 --site 南楼 --report /tmp/r.csv
   ```
   台账**没有分类列** → 脚本按设备名称关键词预归类，报告列「需人工核对分类」=Y，**必须人工核一遍再去掉 --dry-run**。台账把「英文名/中文名」写在一格（`Bioreactor/225L生物反应器`）**原样入库，不拆**（2026-09-11 负责人拍板：设备名称是一个整体，台账没有独立英文名列，拆开等于擅自改写主数据；此前版本会拆，正式库 13 台已还原）；单元格里的折行会去掉；「别名/曾用名」「出厂日期」「总重」分别进入正式列 `alias/manufacture_date/total_weight`；日期只到年月（`2016.05`）按当月 1 日入库；总重将 kg/g 换算为 kg 数值，无单位数值按 kg 处理，但与出厂年月相同的日期形数字忽略。错误总重仅在报告的「忽略的总重原值」列展示，不存入 `extra`。
 - **关键词表顺序敏感**（`CATEGORY_ALIASES`）：强信号（层析/装柱/压缩柱/轴向）排在最前，否则「装柱工作站」会被 IT 的「工作站」抢走；工艺物料罐只写具体名（补料罐/培养基罐…），不用泛词「罐」，否则抢走「液氮罐」。改这张表后跑 `tests/test_import_equipment_excel.py`。

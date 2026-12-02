@@ -8,6 +8,7 @@ import {
   DotChartOutlined,
   ExperimentOutlined,
   LineChartOutlined,
+  TeamOutlined,
 } from '@ant-design/icons'
 import { Tag } from 'antd'
 import type { ReactNode } from 'react'
@@ -17,6 +18,7 @@ import type { HubApp } from '@/config/apps'
 // 图标名 → 图标组件。注册表里 icon 字段填这里的 key；没有的回退到 appstore。
 const ICONS: Record<string, ReactNode> = {
   database: <DatabaseOutlined />,
+  team: <TeamOutlined />,
   experiment: <ExperimentOutlined />,
   barcode: <BarcodeOutlined />,
   'line-chart': <LineChartOutlined />,

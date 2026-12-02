@@ -2,7 +2,7 @@
 
 CMC 数据平台**多个共享数据库结构的单一真理来源**，用多环境 Alembic 管理。
 
-本仓库管 **4 个无 ORM 的共享库**（被多个 app 共用，所以由这个中立仓库统一管，而不是某个 app）：
+本项目集中维护以下数据库的结构迁移；应用可有自身 ORM，集中迁移不依赖某个应用的 ORM 自动生成。实际入口以 dbmig 和 Alembic 环境配置为准：
 
 | 库 | 实例（端口）| 主要使用方 |
 |---|---|---|
@@ -11,11 +11,20 @@ CMC 数据平台**多个共享数据库结构的单一真理来源**，用多环
 | `cmc_data_platform` | rd_pg : 5432 | cmc-inventory / cmc-cost-modeler（material_mgmt / cost_accounting / equipment_mgmt）|
 | `cmc_gmp` | gmp_pg : 5434 | qc-lims-etl（GMP LabVantage raw + meta）|
 | `cmab_qv` | gmp_pg : 5434 | qv-validation-platform 验证部平台（validation / mapping / audit / meta，白皮书 D8）|
+| `mabtech_hr` | mdm_pg：Mac 15432 / Linux 5433（执行前核对） | cmab-hr-platform；迁移代码已验证，既有实例中新库未创建 |
 
 > `cmab_mdm`（MDM Portal）**不在此**——它是单一 app 独占库，由 `cmab-mdm-platform` 自带 alembic（autogenerate）管理。
 > 但通过 `dbmig` 可用同一套命令访问它（见下）。架构定义见 `CMAB-DA-WP-001` 白皮书。
 
 ---
+
+## mabtech_hr 独立链（2026-12-02）
+
+负责人确认复用 mdm_pg、新建独立 mabtech_hr/hr；首批入口、环境段、独立版本目录及 `hr_0001_personnel` 已实现，7 张人员/审计表通过临时 PostgreSQL 迁移与业务测试。**既有 mdm_pg 下 HR 库尚未创建，未部署或导入真实资料**。详细归属见[白皮书 D15](../../CMAB_Data_Architecture_Whitepaper_V0_4.md)和[HR 架构第 13 节](../../cmab-hr-platform/docs/ARCHITECTURE.md)。
+
+连接必须显式设置 `HR_PG_HOST`、`HR_PG_PORT`、`HR_PG_USER`、`HR_PG_PASSWORD`，禁止使用 RD 默认或 MDM 运行凭据；Mac 15432、Linux 登记 5433，执行前复核实际目标。新库与专用角色须另按授权准备，迁移要求预建 `mabtech_hr_app` 非所有者运行角色，不创建密码。数据库创建和业务导入不由 Alembic 代办。目标明确后通过 `./dbmig mabtech_hr upgrade hr_0001_personnel` 执行，并检查 `current`。初始迁移禁止自动降级删除历史，回退须制定独立恢复方案。
+
+`dbmig` 默认使用本项目 `.venv/bin/alembic`；隔离测试可通过 `DBMIG_ALEMBIC` 显式指定解释器配套的 Alembic。HR 的配置路径与当前目录无关，其他数据库的既有连接逻辑保留。HR 测试入口在人事项目 `scripts/test_isolated.py`，只连接本次创建的临时 55435 集群；未改 MDM 自带迁移或其数据库。
 
 ## 统一入口：`dbmig`
 
@@ -29,7 +38,7 @@ CMC 数据平台**多个共享数据库结构的单一真理来源**，用多环
 ./dbmig <库> current                  # 当前版本
 ```
 
-`<库>` ∈ `cmc_rd` / `cmc_analytics` / `cmc_analytics_training` / `cmc_data_platform` / `cmc_gmp` / `cmab_qv` / `cmab_mdm`。
+`<库>` ∈ `cmc_rd` / `cmc_analytics` / `cmc_analytics_training` / `cmc_data_platform` / `cmc_gmp` / `cmab_qv` / `mabtech_hr` / `cmab_mdm`。
 （`cmab_mdm` 会自动转发到 `cmab-mdm-platform/backend` 的 alembic。）
 
 底层其实是 `alembic -n <库> ...`（一个 `alembic/env.py` 按 `-n` 选库），`dbmig` 只是薄封装。
@@ -154,3 +163,7 @@ cmc-schema-migrations/
   每库重做干净 baseline（旧 001-004 归档 `_legacy`），加 `dbmig` 统一入口，git 化接通两端。
 
 完整经过见 `deploy/linux-native/部署纪要_2026-06-03.md`。
+
+### HR 排班增量版本（2026-12-02）
+
+hr_0002_schedule 衔接 hr_0001_personnel，新增 schedule_week、schedule_revision、table_preference 三表，保留既有七表内容及权限；修订只追加，不自动降级删除。应用及迁移在合成隔离库通过 85 项后端/数据库与 10 项浏览器验证，另校验从 0001 升级时旧表内容不变。2026-12-02 获用户明确授权后，本机独立持续试用库已完成备份、无网络临时库完整恢复及增量验证，再通过 `./dbmig mabtech_hr upgrade hr_0002_schedule` 升级；354 名员工、七张旧表全部内容及序列保持。新三表初始为空，修订保护及运行角色授权已核对。HR 前后端已启用新版，备份和报告在 HR 项目 `.local/backups/schedule-20261202-194512/`。既有 mdm_pg 下正式 HR 库仍未创建，Linux 未发布。

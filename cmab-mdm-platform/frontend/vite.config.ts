@@ -60,12 +60,13 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
-    host: true,
+    port: 15173,
+    host: '127.0.0.1',
+    strictPort: true,
     proxy: {
       // 单独跑（不经 HUB nginx）时模拟 HUB 的 /mdm/api → 后端 /api 剥前缀，并把 refresh cookie 的 Path 改写回来
       '/mdm/api': {
-        target: process.env.VITE_API_BASE_URL || 'http://localhost:8000',
+        target: process.env.VITE_API_BASE_URL || 'http://127.0.0.1:18000',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/mdm/, ''),
         cookiePathRewrite: { '/api/': '/mdm/api/' },
