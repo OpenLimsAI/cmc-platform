@@ -48,12 +48,14 @@ services:
 
   # ==================== Backend ====================
   backend:
+    # 日常 Mac 后端已迁至 LaunchAgent；容器只用于隔离测试或显式回退。
+    profiles: [tools]
     build:
       context: ../backend
       dockerfile: Dockerfile
       target: development
     container_name: cmab-mdm-backend
-    restart: unless-stopped
+    restart: "no"
     environment:
       APP_ENV: development
       APP_DEBUG: "true"
@@ -96,12 +98,13 @@ services:
 
   # ==================== Frontend ====================
   frontend:
+    profiles: [tools]
     build:
       context: ../frontend
       dockerfile: Dockerfile
       target: development
     container_name: cmab-mdm-frontend
-    restart: unless-stopped
+    restart: "no"
     environment:
       # 容器内 vite proxy 通过 docker 服务名访问后端
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://backend:8000}
@@ -113,7 +116,7 @@ services:
       - /app/node_modules
     depends_on:
       - backend
-    command: pnpm dev --host 0.0.0.0
+    command: pnpm dev --host 0.0.0.0 --port 5173 --strictPort
 
 volumes:
   postgres_data:

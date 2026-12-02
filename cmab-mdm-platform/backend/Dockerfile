@@ -28,14 +28,16 @@ WORKDIR /app
 # ---------- 开发镜像 ----------
 FROM base AS development
 
-# 复制项目元数据
-COPY pyproject.toml ./
+# 以现有锁文件重建工具环境，不能依赖某个常驻容器里手工安装过的包。
+COPY pyproject.toml uv.lock ./
 
 # 安装依赖（含 dev）
-RUN uv pip install --system -e ".[dev]"
+RUN uv export --frozen --extra dev --no-emit-project --format requirements-txt --output-file /tmp/requirements.txt \
+    && uv pip install --system -r /tmp/requirements.txt
 
 # 拷贝代码（开发模式下会被 volume 挂载覆盖）
 COPY . .
+RUN uv pip install --system --no-deps -e .
 
 EXPOSE 8000
 

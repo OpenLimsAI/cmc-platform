@@ -91,47 +91,28 @@ MDM 顶部按「回音壁、工作台、登录账号」排列。回音壁和工�
 | 后端 | FastAPI + SQLAlchemy 2.0 (async) + Pydantic v2 |
 | 数据库 | PostgreSQL 16 |
 | 缓存/队列 | Redis 7 |
-| 部署 | 本地 Docker Compose；Linux 原生 venv + systemd + nginx |
+| 部署 | Mac 前后端原生 + LaunchAgent，PostgreSQL/Redis 保留 Docker；Linux 原生 venv + systemd + nginx |
 
 ## 快速开始
 
-### 前置要求
+### Mac 日常环境
 
-- Docker Desktop 或 Docker Engine + Docker Compose v2
-- Node.js 20+ (本地前端开发)
-- Python 3.12+ (本地后端开发)
-
-### 一键启动（推荐）
+需要 Docker Desktop（仅用于既有 PostgreSQL/Redis 和隔离测试）、uv/Python 3.12、Node.js、pnpm。固定使用前端 15173、后端 18000；数据库 15432、Redis 16379 保持既有映射。
 
 ```bash
-# 1. 克隆项目
-git clone <repo-url> cmab-mdm-platform
-cd cmab-mdm-platform
+# 安装原生依赖；沿用现有锁文件，不自动更新版本
+(cd backend && uv sync --frozen --extra dev --python 3.12)
+(cd frontend && pnpm install --frozen-lockfile)
 
-# 2. 复制环境变量
-cp .env.example .env
-# 编辑 .env，至少修改 SECRET_KEY 和数据库密码
-
-# 3. 启动所有服务
-docker compose -f deploy/docker-compose.dev.yml up -d --build
-
-# 4. 等待服务启动（约 30-60 秒），查看状态
-docker compose -f deploy/docker-compose.dev.yml ps
-
-# 5. 初始化数据库（仅全新空库）
-docker compose -f deploy/docker-compose.dev.yml run --rm --no-deps -T backend \
-    alembic upgrade head
-docker compose -f deploy/docker-compose.dev.yml restart backend
-# 已有开发库含真实物料/设备数据；执行 seed 前必须确认目标确为空库
-docker compose -f deploy/docker-compose.dev.yml exec backend \
-    python -m app.scripts.seed_data
-
-# 6. 访问（宿主侧默认端口，可用 HOST_*_PORT 环境变量覆盖；容器内为 5173/8000/5432/6379）
-# 前端：       http://localhost:15173
-# 后端 API：   http://localhost:18000
-# API 文档：   http://localhost:18000/api/v1/docs
-# 数据库：     localhost:15432 (用户/库见 .env)
+# 已完成迁入的本机配置不会被覆盖；前后端只由以下入口托管
+make local-start
+make local-status
+# 日常访问：http://localhost:5100/mdm/
 ```
+
+本机配置为 `.local/mac/backend-env.json`，权限 600，由原后端生效设置一次性迁入，数据库/Redis 地址转换为本机映射，其他设置保持原值；配置不写入 Git、plist 或命令行。启动不自动迁移或加载种子。初次迁入入口 `make local-prepare` 需要原后端容器仍在运行；在全新机器准备环境时应由负责人配置连接和密钥，不套用示例凭据初始化已有库。前后端构建及控制方式见下方 Mac 开发章节。
+
+后端测试仍在一次性工具容器运行。首次构建：`docker compose -f deploy/docker-compose.dev.yml build backend`；测试使用 `make test-be`，不启动常驻应用容器。
 
 ### 默认账号
 
@@ -193,8 +174,8 @@ cmab-mdm-platform/
 项目根目录提供 Makefile：
 
 ```bash
-make up          # 启动所有 dev 服务
-make down        # 停止所有服务
+make up          # 启动 Mac 原生前后端，数据库/Redis 不动
+make down        # 停止 Mac 原生前后端，数据库/Redis 不动
 make logs        # 查看日志
 make logs-be     # 仅看后端日志
 make logs-fe     # 仅看前端日志
@@ -208,39 +189,23 @@ make lint-fe     # 前端代码检查
 make gen-types   # 从后端 OpenAPI 生成前端 TS 类型
 ```
 
-## 本地开发模式（不用 Docker）
+## Mac 原生前后端开发
 
-适合需要 IDE 调试的场景：
-
-### 后端
+`make local-start/local-stop/local-restart/local-status` 控制两个 LaunchAgent。后端 Python 3.12 虚拟环境位于 `backend/.venv`，监听 127.0.0.1:18000，监视 `backend/app` 自动重载；前端 Vite 监听 127.0.0.1:15173，严格端口模式，不自动换号。Hub `/mdm/`、会话及 API 路径保持不变。
 
 ```bash
-cd backend
-uv venv
-source .venv/bin/activate           # Windows: .venv\Scripts\activate
-uv pip install -e ".[dev]"
-
-# 启动 PostgreSQL（仍用 Docker）
-docker compose -f deploy/docker-compose.dev.yml up -d postgres redis
-
-# 应用迁移
-alembic upgrade head
-
-# 加载种子数据
-# 仅限全新空库；已有开发库不要执行
-python -m app.scripts.seed_data
-
-# 启动 API
-uvicorn app.main:app --reload --port 8000
+make local-status
+make logs-be
+make logs-fe
+make lint-fe                   # 本机 pnpm
+(cd frontend && pnpm build)     # 类型检查与构建
+make test-be TEST_ARGS='tests/test_db_release.py -q'   # 容器隔离测试
+make db-status                 # 本机配置下只读核对真实库
 ```
 
-### 前端
+如需 IDE 断点，先停止托管后端 `python3 scripts/mac_services.py stop --only backend`，再通过 `python3 scripts/mac_services.py exec -- .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18000 --proxy-headers --forwarded-allow-ips=127.0.0.1` 启动相同配置的进程；调试结束后退出，再 `python3 scripts/mac_services.py start --only backend`。不要同时启动第二份监听者，不直接使用未迁入本机配置的旧 `.env`。
 
-```bash
-cd frontend
-pnpm install
-pnpm dev    # 默认 5173
-```
+`make migrate` 仍是既有业务库升级入口，已适配原生后端停止/恢复以及 127.0.0.1:15432 的明确目标；保留数据库容器备份、迁移与验收。仅变更进程运行方式不执行迁移。后端测试始终使用独立 `cmab_test` / 8001 / Redis db15；`make test-be-dev` 禁止执行。
 
 ## 开发流程
 
@@ -263,7 +228,7 @@ Linux 服务器（生产 = 原生 venv+systemd+nginx，非 Docker）
 
 ## 部署
 
-> **Docker 仅用于本地开发**（`deploy/docker-compose.*.yml`、`make up`）。
+> **Mac 前后端原生运行；Docker 用于本地 PostgreSQL/Redis 和临时隔离测试**。`make up` 仅启动原生前后端。生产 Docker Compose 是可选模板，不代表 Linux 实际部署。
 > **Linux 生产服务器是原生部署**：后端 venv + systemd，前端 `pnpm build` 后由 **nginx** 伺服，
 > PostgreSQL 是宿主机**原生 PG 集群**(本服务器 MDM 用 `:5433` 的 `mdm` 集群、库 `cmab_mdm`)，Redis 原生。
 > 目录 `/opt/cmab-mdm-platform`，运行身份 `prometheus`。
@@ -471,3 +436,34 @@ Linux 备份及阶段验收：正式备份在 `backups/releases/linux-20261013T0
 负责人明确授权首个正式项目从 `0001` 起号。只读核实 Linux `cmab_mdm` 仅有项目 135「CMAB024研发及国内IND项目」，原编号 `CMAB-PRJ-2026-4840`；历史测试项目已清理，但年度计数器仍保留旧值。完成全库备份并检查归档后，在同一事务将该项目编号改为 `CMAB-PRJ-2026-0001`、`project_2026.current_value` 从 4840 改为 1，并同步该项目一条重复提交结果中的编号及 Location，保留原内容校验值和有效期。内部项目 ID、其他业务字段和原审计不改；追加项目改号及计数器修正两条审计（5323/5324，执行标识 `codex-maintenance`，原因注明负责人授权）。
 
 实际验证：下游正式/培训批号快照及业务表、成本系统均无旧编号引用；MDM 内部关联使用不变的项目 ID。事务内试取下一编号得到 `CMAB-PRJ-2026-0002`，随即回滚试取号，提交后计数器仍为 1；其余 37 张表及原审计行的内容摘要一致。提交后只读复核项目、计数器、重复提交结果、历史创建审计及新增字段明细均符合预期，门户健康为 healthy/ready。没有新增测试项目，没有修改 Mac 数据库、应用代码或数据库结构，迁移仍为 0065；本次为已完成的 Linux 数据维护，无代码部署。备份、原值和执行/验收证据在 Linux `/opt/cmab-mdm-platform/backups/maintenance-project-20261021.ZqsODZ/`（`before.dump` SHA256：`ba985cb4900cb121225e9dbbd80d3be1d3f8dec4f5e0a11fe5d9b311a1552e2f`）；本地仅补充此记录，未提交或推送。
+
+
+## Mac 前后端原生运行（2026-12-02，已确认实施方案）
+
+负责人授权将 Mac 日常前后端切换为原生进程。后端使用独立 Python 3.12 虚拟环境，前端使用 Node.js/pnpm + Vite；LaunchAgent 负责登录自启及异常重启。只监听 `127.0.0.1:18000` / `127.0.0.1:15173`，继续经 Hub `/mdm/` 访问，保留前缀、身份、Cookie 和权限规则。
+
+PostgreSQL/Redis 继续使用既有容器、端口及数据卷，不新建数据库、不导入或清理数据、不执行迁移；Linux 不变。自动化后端测试继续经容器中的 `scripts/run_tests.sh`，限定独立 `cmab_test` / 8001 / Redis db15。日常启动不自动运行迁移或种子脚本。
+
+本地控制入口为 `make local-start/local-stop/local-restart/local-status`，启动脚本应拒绝端口冲突；配置从原后端的生效设置迁入权限为 600、Git 忽略的本机配置，只转换数据库/Redis 的容器连接地址及必要文件路径，保留密钥和身份策略。日常前后端容器停止后可在验收完成时删除；镜像/Compose 工具入口保留，准备依赖和配置完成后再切换。升级脚本继续备份/预检/显式 Alembic 迁移/计数核验，但停止和恢复对象改为本机后端。
+
+验收范围：原生 PID/监听、LaunchAgent、Hub 首页和实际脚本、健康及数据库版本、Redis 连通、匿名鉴权拒绝、真实业务表只读内容核对、原生服务重启、容器隔离测试入口。代码完成、测试结果及实际切换状态在本 README 变更记录中分别补录；本节方案本身不代表已完成切换。
+
+
+### 2026-12-02 Mac 原生前后端切换记录
+
+需求来源：负责人确认将 Mac 日常前后端切换为原生运行，数据库/Redis 保留 Docker，随后要求清理不再需要的前后端应用容器。此次不改变业务模型、权限、接口、数据库结构或 Linux 部署。
+
+实现：新增 `scripts/mac_services.py` 和两个本机 LaunchAgent，保留18000/15173及Hub `/mdm/`；有效配置私密迁入 `.local/mac/backend-env.json`（600），新增可关闭 dotenv 回落的 `MDM_ENV_FILE`，防止旧 backend/.env 覆盖本机配置。`make up/down` 改为仅启停本机应用，升级/只读预检适配本机连接；后端测试继续通过一次性工具容器与隔离数据库。开发工具镜像改为按既有 uv.lock 安装，不依赖旧容器里的手工补包。更新 README、QUICKSTART、AGENTS/CLAUDE 和全局端口登记，冻结 Word 派生稿保持历史原样。
+
+阶段状态：设计已确认、代码已实现、Mac 原生前后端已切换并完成一次重启验证。门户登录页、真实Vite入口及健康接口正常，匿名物料/设备访问返回401；未使用真实账号进行登录或改写业务记录。启动前后真实库46张表、115004行及29个序列内容摘要完全一致；物料3770、设备461，迁移仍为0068。PostgreSQL/Redis的容器ID、挂载及端口均保持不变。前端零告警ESLint、TypeScript及构建通过；服务控制标准库13项回归通过。初次临时工具测试遇到旧Compose凭据不匹配及旧镜像缺少依赖，均未写真实业务库；已适配私密凭据传递并按既有锁文件重建工具镜像。最终通过 `make test-be` 在隔离 cmab_test / 8001 / Redis db15 验证就绪、认证、会话及 dotenv 来源，**44项通过、1条既有依赖弃用告警**；本次改动文件的容器内 Ruff、差异空白及 Shell 语法检查通过。
+
+本次不执行数据库迁移、seed或数据回填；Linux未操作，代码未提交或推送。本地私密证据位于 `.local/mac/`，不进入Git。
+
+
+最终验收与清理（2026-12-02）：Mac 双服务重启及仅重启后端实测通过，后者前端PID不变。真实浏览器经Hub显示MDM账号登录页，实际入口脚本、认证配置和健康接口200，匿名业务访问401；本次验收未使用真实账号登录。重启期间浏览器曾短暂命中502，恢复后重新导航与接口核验正常。原有Ant Design加载提示及React Router未来版本提示未在本次修改。
+
+两个旧日常应用容器 `cmab-mdm-backend` / `cmab-mdm-frontend` 已删除，未删除卷、未清理其他容器或镜像；后端工具镜像保留，临时测试容器结束后自动删除。删除后 `make local-start` / `make db-status` 验收通过。数据库/Redis保留原容器、挂载、端口和数据，迁移仍0068。
+
+数据核验分阶段记录：切换刚完成时46张表、115004行和29个序列与原基线全部一致；最终复核时39张表内容保持一致（含全部物料/设备/物质/资产/项目、角色权限与系统配置），7张认证/审计表随另有在线客户端通过本机API新增1个账号、2次成功登录和1次退出发生变化，共追加22行，对应4条新审计及11条字段明细；原10396条审计、93584条字段明细、2018条登录历史和8条密码历史的全部内容保留。原生HTTP日志与新增审计时间/动作相符，客户端含真实浏览器；这些请求不是本次工具发起，不能将该在线活动记为切换脚本写入，也不能声称最终全部表/序列未变。未清理、回滚或覆盖新增账号及其历史。私密核验记录在 `.local/mac/concurrent-activity.json`。
+
+Mac切换与旧容器清理已完成；本次没有执行迁移、seed、回填或业务写入。Linux未操作，代码未commit/push，所有私密证据在 `.local/mac/`，不进入Git。

@@ -1,6 +1,7 @@
 """
 应用配置 - 从环境变量加载
 """
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -12,7 +13,9 @@ class Settings(BaseSettings):
     """应用配置"""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Native Mac launcher supplies a complete private snapshot. Empty disables
+        # fallback to a stale backend/.env; Linux/container defaults stay unchanged.
+        env_file=os.environ.get("MDM_ENV_FILE", ".env") or None,
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
