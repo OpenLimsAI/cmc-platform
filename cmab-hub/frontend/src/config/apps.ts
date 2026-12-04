@@ -152,12 +152,11 @@ export const HUB_APPS: HubApp[] = [
   {
     id: 'hr',
     name: '人事管理',
-    description: '人员名册、Excel 导入与操作追溯',
+    description: '人员名册、排班考勤与人事分析看板',
     icon: 'team',
     path: '/hr/',
-    requires: ['HR_SPECIALIST', 'ATTENDANCE_MANAGER'],
+    requires: ['HR_SPECIALIST', 'ATTENDANCE_MANAGER', 'DEPARTMENT_DIRECTOR', 'COMPANY_EXECUTIVE'],
     status: 'live',
-    badge: '试用',
     color: '#24635c',
   },
   {
