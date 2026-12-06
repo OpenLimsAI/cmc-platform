@@ -18,6 +18,7 @@ export interface PMProjectLink {
 
 export const pmLinksApi = {
   get: (code: string) => unwrap<PMProjectLink>(api.get(`/projects/${encodeURIComponent(code)}/pm-link`)),
+  sync: (code: string) => unwrap<PMProjectLink>(api.post(`/projects/${encodeURIComponent(code)}/pm-sync`)),
   bind: (code: string, payload: { pm_project_id: string; change_reason: string }) =>
     unwrap<PMProjectLink>(api.post(`/projects/${encodeURIComponent(code)}/pm-link`, payload)),
   resolve: (pmId: string) => unwrap<{ project_code: string }>(api.get(`/integration/pm-projects/${encodeURIComponent(pmId)}`)),

@@ -125,7 +125,7 @@ export function ProjectCreatePage() {
           新建项目
         </Title>
         <p style={{ color: '#8c8c8c', marginTop: -8 }}>
-          项目编码 <code>CMAB-PRJ-YYYY-NNNN</code> 由系统按年自动分配。初始状态为"已提议"，进入"已立项"需走审批流程（电子签名）。
+          项目编码 <code>CMAB-PRJ-YYYY-NNNN</code> 由系统按年自动分配。创建保存后将自动同步至项目管理模块（PM），基础登记信息仅可在本模块更改；初始状态为"已提议"，进入"已立项"需走审批流程（电子签名）。
         </p>
 
         <Form<FormValues>

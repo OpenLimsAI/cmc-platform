@@ -11,6 +11,7 @@ from app.domains.auth.models import User
 from app.domains.prs.pm_create import CreatePMProject, PMCreateClient, ProjectPMCreateService
 from app.domains.prs.pm_links import ProjectPMLinkService
 from app.domains.prs.pm_reference import PMReferenceClient
+from app.domains.prs.pm_sync import ProjectPMSyncService, pm_sync_configured
 from app.shared.permissions import require_permission
 
 router = APIRouter()
@@ -25,7 +26,17 @@ class BindPMProject(BaseModel):
 @router.get("/projects/{code}/pm-link")
 async def get_pm_link(code: str, request: Request, user: User = Depends(require_permission("project:read")), db: AsyncSession = Depends(get_db)):
     reference = await _manual_reference(request, db, required=False)
-    return success(data=await ProjectPMLinkService(db, reference).get(code))
+    data = await ProjectPMLinkService(db, reference).get(code)
+    if data.get("link") is None and pm_sync_configured():
+        await db.commit()
+        return success(data=await ProjectPMSyncService().sync(code, user))
+    return success(data=data)
+
+
+@router.post("/projects/{code}/pm-sync")
+async def sync_pm_link(code: str, user: User = Depends(require_permission("project:read")), db: AsyncSession = Depends(get_db)):
+    await db.commit()
+    return success(data=await ProjectPMSyncService().sync(code, user))
 
 
 @router.post("/projects/{code}/pm-link")
@@ -48,6 +59,8 @@ async def _creation_client(request: Request, db: AsyncSession):
 
 
 async def _manual_reference(request: Request, db: AsyncSession, *, required):
+    if pm_sync_configured() and not required:
+        return None
     if getattr(request.state, "oidc_session", None) is None:
         return None  # Existing native mode retains its explicitly configured phase1 identity.
     from app.domains.auth.oidc.service import pm_delegate
