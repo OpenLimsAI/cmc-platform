@@ -18,9 +18,14 @@ from app.shared.audit_context import audit_request_id
 class ProjectPMLinkService:
     def __init__(self, db, reference=None):
         self.db = db
+        sync_secret = (
+            settings.MDM_PM_SYNC_SECRET.get_secret_value() if settings.MDM_PM_SYNC_SECRET else ""
+        )
+        ref_url = settings.PM_REFERENCE_API_URL or (settings.MDM_PM_API_URL if len(sync_secret) >= 32 else "")
         self.reference = reference or PMReferenceClient(
-            settings.PM_REFERENCE_API_URL,
+            ref_url,
             settings.PM_REFERENCE_ACCESS_TOKEN.get_secret_value() if settings.PM_REFERENCE_ACCESS_TOKEN else "",
+            sync_secret=sync_secret,
         )
 
     async def bind(self, code, pm_id, reason, user):

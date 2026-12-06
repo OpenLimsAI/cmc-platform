@@ -26,6 +26,7 @@ from app.domains.prs.schemas import (
     ProjectTeamMemberRemove,
     ProjectUpdate,
 )
+from app.domains.prs.pm_sync import sync_project_safely
 from app.domains.prs.services import ProjectService
 from app.domains.ref.schemas import (
     ProjectAssetLinkByProject,
@@ -124,6 +125,7 @@ async def create_project(
             status_code=201, response_body=body, location=location,
         )
     await db.commit()
+    await sync_project_safely(detail.project_code, user)
     return body
 
 
@@ -152,6 +154,7 @@ async def update_project(
 ):
     service = ProjectService(db)
     detail = await service.update(code, payload, user)
+    await sync_project_safely(detail.project_code, user)
     return success(
         data=detail.model_dump(mode="json"),
         message="更新成功",
@@ -168,6 +171,8 @@ async def delete_project(
 ):
     service = ProjectService(db)
     await service.soft_delete(code, user, reason=payload.change_reason)
+    await db.commit()
+    await sync_project_safely(code, user, include_deleted=True)
     return None
 
 
@@ -184,6 +189,7 @@ async def _state_change(
     result = await service.change_status(
         code, action, payload.comment, user, signature=payload.signature,
     )
+    await sync_project_safely(result.project_code, user)
     return success(
         data=result.model_dump(mode="json"),
         message=f"状态已变更为 {result.new_status}",

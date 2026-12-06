@@ -1,6 +1,9 @@
 """Bounded PM read-only reference client. MDM session tokens never enter this client."""
 import asyncio
+import hashlib
+import hmac
 import re
+import time
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -37,6 +40,14 @@ def safe_base_url(value: str) -> str:
     return value.rstrip("/")
 
 
+def sign_pm_sync_token(secret: str, message: str, *, now: int | None = None) -> str:
+    ts = int(time.time()) if now is None else int(now)
+    sig = hmac.new(
+        secret.encode("utf-8"), f"{ts}.{message}".encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return f"mdm-sync.{ts}.{sig}"
+
+
 class PMReference(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     code: str = Field(min_length=1, max_length=40)
@@ -48,19 +59,23 @@ class PMReference(BaseModel):
 class PMReferenceClient:
     deadline_seconds: float = 5
 
-    def __init__(self, base: str, token: str, *, transport=None):
-        self.base, self.token, self.transport = base, token, transport
+    def __init__(self, base: str, token: str, *, sync_secret: str = "", transport=None):
+        self.base, self.token, self.sync_secret, self.transport = base, token, sync_secret, transport
 
     async def get(self, project_id: str) -> PMReference:
-        if not self.token or not self.base:
+        path = "/api/v1/projects/" + quote(project_id, safe="") + "/integration-reference"
+        token = self.token
+        if not token and len(self.sync_secret) >= 32:
+            token = sign_pm_sync_token(self.sync_secret, f"GET:{path}")
+        if not token or not self.base:
             raise ReferenceUnavailableError("尚未配置已批准的 PM 项目核验身份")
         try:
             base = safe_base_url(self.base)
             async with (
                 asyncio.timeout(self.deadline_seconds),
                 httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False, transport=self.transport) as client,
-                client.stream("GET", base + "/api/v1/projects/" + quote(project_id, safe="") + "/integration-reference",
-                              headers={"Authorization": "Bearer " + self.token}) as response,
+                client.stream("GET", base + path,
+                              headers={"Authorization": "Bearer " + token}) as response,
             ):
                 if response.status_code == 404:
                     raise NotFoundError("PM 项目不存在或核验身份无权访问")

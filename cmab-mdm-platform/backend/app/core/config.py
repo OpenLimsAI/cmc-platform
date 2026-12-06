@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     MDM_OIDC_SESSION_MAX_SECONDS: int = Field(default=3600, ge=60, le=3600)
     MDM_PM_API_URL: str = ""
     MDM_PM_SOURCE_ID: str = "mdm"
+    MDM_PM_SYNC_SECRET: SecretStr | None = None
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
 
