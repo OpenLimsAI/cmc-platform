@@ -252,7 +252,8 @@ class ProjectPMSyncService:
             await db.commit()
             if proj.deleted_at is not None:
                 return {"synced": True, "deleted": True, "pm_project_id": receipt.project_id}
-            return await ProjectPMLinkService(db).describe(link, verified=receipt.project)
+            described: dict = await ProjectPMLinkService(db).describe(link, verified=receipt.project)
+            return described
 
 
 async def sync_project_safely(code: str, actor: User, *, include_deleted: bool = False) -> None:

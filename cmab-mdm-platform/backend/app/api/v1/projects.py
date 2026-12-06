@@ -189,7 +189,7 @@ async def _state_change(
     result = await service.change_status(
         code, action, payload.comment, user, signature=payload.signature,
     )
-    await sync_project_safely(result.project_code, user)
+    await sync_project_safely(code, user)
     return success(
         data=result.model_dump(mode="json"),
         message=f"状态已变更为 {result.new_status}",
