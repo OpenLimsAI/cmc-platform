@@ -155,7 +155,7 @@ export const HUB_APPS: HubApp[] = [
     description: '人员名册、排班考勤与人事分析看板',
     icon: 'team',
     path: '/hr/',
-    requires: ['HR_SPECIALIST', 'ATTENDANCE_MANAGER', 'DEPARTMENT_DIRECTOR', 'COMPANY_EXECUTIVE'],
+    requires: ['HR_SPECIALIST', 'HR_DIRECTOR', 'ATTENDANCE_MANAGER', 'DEPARTMENT_DIRECTOR', 'COMPANY_EXECUTIVE'],
     status: 'live',
     color: '#24635c',
   },
