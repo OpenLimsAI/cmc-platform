@@ -121,14 +121,58 @@ async def test_gantt_shape(admin_client):
         assert "status" in proj
         # 必有 milestones 数组（可空）
         assert isinstance(proj["milestones"], list)
-        # 排除 terminated（默认查询）
-        assert proj["status"] != "terminated"
+        # 排除 terminated 与 cancelled（默认查询）
+        assert proj["status"] not in ("terminated", "cancelled")
         # 必有至少一组时间线
         has_dates = (
             proj.get("planned_start_date")
             or proj.get("actual_start_date")
         )
         assert has_dates is not None
+
+
+@pytest.mark.asyncio
+async def test_gantt_excludes_cancelled_by_default(admin_client, unique_suffix):
+    """已取消项目（cancelled）默认不出现在甘特图，显式按 project_status=cancelled 查询可返回"""
+    r_create = await admin_client.post(
+        "/api/v1/projects",
+        json={
+            "project_name": f"pytest gantt cancelled {unique_suffix}",
+            "project_type": "cmc",
+            "planned_start_date": "2026-01-01",
+            "planned_end_date": "2026-12-31",
+        },
+    )
+    assert r_create.status_code == 201, r_create.text
+    code = r_create.json()["data"]["project_code"]
+
+    r_cancel = await admin_client.post(
+        f"/api/v1/projects/{code}:cancel",
+        json={
+            "comment": "pytest gantt exclude cancelled",
+            "signature": {
+                "password": "__REDACTED_SEED_PASSWORD_1__",
+                "reason": "pytest cancel 签名",
+            },
+        },
+    )
+    assert r_cancel.status_code == 200, r_cancel.text
+
+    default_codes = {
+        p["project_code"]
+        for p in (await admin_client.get("/api/v1/dashboard/gantt")).json()["data"]
+    }
+    assert code not in default_codes
+
+    explicit_codes = {
+        p["project_code"]
+        for p in (
+            await admin_client.get(
+                "/api/v1/dashboard/gantt", params={"project_status": "cancelled"}
+            )
+        ).json()["data"]
+    }
+    assert code in explicit_codes
 
 
 @pytest.mark.asyncio

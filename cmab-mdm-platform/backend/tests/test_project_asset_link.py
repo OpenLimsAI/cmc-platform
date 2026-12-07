@@ -229,6 +229,36 @@ async def test_terminated_project_forbids_link_from_both_sides(admin_client, uni
 
 
 @pytest.mark.asyncio
+async def test_cancelled_project_forbids_link_from_both_sides(admin_client, unique_suffix):
+    """cancelled project 与 terminated 一致，无论从哪一侧都不允许新建关联"""
+    pcode = await _new_project(admin_client, f"{unique_suffix}_c")
+    acode = await _new_asset(admin_client, f"{unique_suffix}_c")
+
+    r = await admin_client.post(
+        f"/api/v1/projects/{pcode}:cancel",
+        json={
+            "comment": "pytest cancel before link",
+            "signature": {"password": ADMIN_PASSWORD, "reason": "pytest cancel 签名"},
+        },
+    )
+    assert r.status_code == 200, r.text
+
+    r1 = await admin_client.post(
+        f"/api/v1/projects/{pcode}/assets",
+        json={"asset_code": acode, "relation_type": "primary"},
+    )
+    assert r1.status_code == 400
+    assert "cancelled" in r1.text
+
+    r2 = await admin_client.post(
+        f"/api/v1/assets/{acode}/projects",
+        json={"project_code": pcode, "relation_type": "primary"},
+    )
+    assert r2.status_code == 400
+    assert "cancelled" in r2.text
+
+
+@pytest.mark.asyncio
 async def test_link_audit_inherits_project_code(admin_client, unique_suffix):
     """project_asset 触发器写 audit_log entity_code 应回填 project_code"""
     pcode = await _new_project(admin_client, unique_suffix)

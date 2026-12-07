@@ -256,7 +256,7 @@ async def complete_project(
 
 @router.post(
     "/{code}:terminate",
-    summary="终止 (draft/planned/active/on_hold → terminated) — 需电子签名",
+    summary="终止 (active/on_hold → terminated) — 需电子签名",
 )
 async def terminate_project(
     code: str,

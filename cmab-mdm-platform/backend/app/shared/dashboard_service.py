@@ -109,14 +109,14 @@ class DashboardService:
         """项目甘特数据：项目时间线 + 关键里程碑标记。
 
         - 只返回有 planned_start_date 或 actual_start_date 的项目（无时间线的提案不入图）
-        - 终止项目（terminated）默认排除，可通过 project_status='terminated' 显式包含
+        - 终止/取消项目（terminated / cancelled）默认排除，可通过 project_status 显式包含
         - milestone 取 milestone_name + planned_date + actual_date + status
         """
         stmt = select(Project).where(Project.deleted_at.is_(None))
         if project_status:
             stmt = stmt.where(Project.status == project_status)
         else:
-            stmt = stmt.where(Project.status != "terminated")
+            stmt = stmt.where(Project.status.notin_(("terminated", "cancelled")))
         stmt = stmt.where(
             (Project.planned_start_date.isnot(None))
             | (Project.actual_start_date.isnot(None))

@@ -117,9 +117,10 @@ export const PROJECT_CONFIDENTIALITY_OPTIONS: { value: string; label: string }[]
 
 // ============== 状态机 ==============
 // 与 backend STATE_MACHINE 对齐（prs/services.py）
+// 未启动（proposed / initiated）走 cancel（取消立项）；已启动（active / on_hold）走 terminate（终止）
 export const AVAILABLE_PROJECT_ACTIONS: Record<ProjectStatus, ProjectAction[]> = {
-  proposed:   ['approve', 'cancel', 'terminate'],
-  initiated:  ['start', 'cancel', 'terminate'],
+  proposed:   ['approve', 'cancel'],
+  initiated:  ['start', 'cancel'],
   active:     ['hold', 'complete', 'terminate'],
   on_hold:    ['resume', 'terminate'],
   completed:  [],

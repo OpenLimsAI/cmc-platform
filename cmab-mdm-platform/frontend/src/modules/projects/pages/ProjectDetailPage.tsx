@@ -57,6 +57,7 @@ const { Title, Paragraph } = Typography;
 function computeProjectProgress(proj: ProjectDetail): number {
   if (proj.status === 'completed') return 100;
   if (proj.status === 'terminated') return 100;
+  if (proj.status === 'cancelled') return 0;
   if (!proj.planned_start_date || !proj.planned_end_date) return 0;
   const start = new Date(proj.planned_start_date).getTime();
   const end = new Date(proj.planned_end_date).getTime();
@@ -138,10 +139,12 @@ export function ProjectDetailPage() {
                   status={
                     proj.status === 'terminated' ? 'exception'
                       : proj.status === 'completed' ? 'success'
+                      : proj.status === 'cancelled' ? 'normal'
                       : 'active'
                   }
                   format={(p) =>
                     proj.status === 'terminated' ? '已终止'
+                      : proj.status === 'cancelled' ? '已取消'
                       : proj.status === 'completed' ? '已完成'
                       : `${p}%`
                   }
