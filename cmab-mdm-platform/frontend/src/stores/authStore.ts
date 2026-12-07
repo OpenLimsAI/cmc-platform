@@ -191,13 +191,26 @@ export const useAuthStore = create<AuthState>()(
       updateToken: (token) => {
         if (!get().nativeLoginEnabled) return;
         let mustChange: boolean | undefined;
+        let reason: 'temporary' | 'expired' | null | undefined;
         try {
           const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-          const flag = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, '='))).must_change_password;
-          if (typeof flag === 'boolean') mustChange = flag;
+          const claims = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, '=')));
+          if (typeof claims.must_change_password === 'boolean') mustChange = claims.must_change_password;
+          if (claims.password_change_reason === 'temporary' || claims.password_change_reason === 'expired' || claims.password_change_reason === null) {
+            reason = claims.password_change_reason;
+          }
         } catch { /* 后端鉴权仍是权威；解析失败不清已有改密标记 */ }
-        set((state) => ({ token, user: state.user && mustChange !== undefined
-          ? { ...state.user, must_change_password: mustChange } : state.user }));
+        set((state) => ({
+          token,
+          user:
+            state.user && (mustChange !== undefined || reason !== undefined)
+              ? {
+                  ...state.user,
+                  ...(mustChange !== undefined ? { must_change_password: mustChange } : {}),
+                  ...(reason !== undefined ? { password_change_reason: reason } : {}),
+                }
+              : state.user,
+        }));
       },
 
       requirePasswordChange: () => set((state) => ({
@@ -248,7 +261,7 @@ export const useAuthStore = create<AuthState>()(
       clearMustChangePassword: () => {
         const user = get().user;
         if (!user?.must_change_password) return;
-        set({ user: { ...user, must_change_password: false } });
+        set({ user: { ...user, must_change_password: false, password_change_reason: null } });
       },
     }),
     {

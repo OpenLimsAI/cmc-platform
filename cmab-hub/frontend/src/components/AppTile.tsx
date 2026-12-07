@@ -32,7 +32,15 @@ const ICONS: Record<string, ReactNode> = {
  * `locked`：拿临时密码的人只能先去 MDM 改密码（各系统后端 2026-09-11 起也会 403 挡住），
  * 门户这边把除 MDM 之外的磁贴变灰，省得点进去被拒才知道。
  */
-export default function AppTile({ app, locked = false }: { app: HubApp; locked?: boolean }) {
+export default function AppTile({
+  app,
+  locked = false,
+  lockedTitle,
+}: {
+  app: HubApp
+  locked?: boolean
+  lockedTitle?: string
+}) {
   const planned = app.status === 'planned'
   const body = (
     <>
@@ -63,7 +71,7 @@ export default function AppTile({ app, locked = false }: { app: HubApp; locked?:
       <div
         className="tile tile-disabled"
         aria-disabled
-        title={locked && !planned ? '请先在主数据 MDM 修改临时密码' : undefined}
+        title={locked && !planned ? (lockedTitle ?? '请先在主数据 MDM 修改密码') : undefined}
       >
         {body}
       </div>

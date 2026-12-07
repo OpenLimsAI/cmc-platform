@@ -2,6 +2,7 @@
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -74,10 +75,18 @@ async def ensure_current_password_recorded(db: AsyncSession, user: User) -> None
         await record_password(db, user)
 
 
+def password_change_reason(
+    user: User, now: datetime | None = None
+) -> Literal["temporary", "expired"] | None:
+    if user.force_password_change:
+        return "temporary"
+    if user.password_expires_at is not None and user.password_expires_at <= (now or datetime.now(UTC)):
+        return "expired"
+    return None
+
+
 def requires_password_change(user: User, now: datetime | None = None) -> bool:
-    return user.force_password_change or (
-        user.password_expires_at is not None and user.password_expires_at <= (now or datetime.now(UTC))
-    )
+    return password_change_reason(user, now) is not None
 
 
 def temporary_password_expired(user: User, now: datetime | None = None) -> bool:

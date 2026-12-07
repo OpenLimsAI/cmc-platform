@@ -42,6 +42,7 @@ from app.domains.auth.models import (
 from app.domains.auth.password_policy import (
     access_deadline,
     ensure_current_password_recorded,
+    password_change_reason,
     record_password,
     requires_password_change,
     temporary_password_expired,
@@ -302,7 +303,8 @@ class AuthService:
         roles = [r.role_code for r in user.roles]
         policy = await load_session_policy(self.db)
 
-        must_change = requires_password_change(user)
+        change_reason = password_change_reason(user)
+        must_change = change_reason is not None
         deadline = access_deadline(user, policy.access_token_minutes)
         access_token = create_access_token(
             subject=user.user_id,
@@ -312,10 +314,10 @@ class AuthService:
                 "roles": roles,
                 # 2026-09-10：部门随令牌下发，供门户/LabOps 按部门前缀（TT/CMC）判定可见性；下游按名取值，多字段无影响
                 "department": user.department,
-                # 2026-09-11：临时密码状态随令牌下发。MDM 自己早就拦住了（shared/permissions.py），
-                # 但下游系统本地验签、不回调 MDM，不下发就不知道 → 拿临时密码的人照样能在
-                # LabOps / 批号 / 看板里干活。下游据此一律 403 并提示先去 MDM 改密码。
+                # 2026-09-11：强制改密状态随令牌下发。MDM 自己早就拦住了（shared/permissions.py），
+                # 但下游系统本地验签、不回调 MDM，不下发就不知道；下游据此一律 403 并提示先去 MDM 改密码。
                 "must_change_password": must_change,
+                "password_change_reason": change_reason,
                 "password_changed_at": user.password_changed_at.astimezone(UTC).isoformat()
                 if user.password_changed_at else None,
             },
@@ -340,6 +342,7 @@ class AuthService:
                     department=user.department,
                     title=user.title,
                     must_change_password=must_change,
+                    password_change_reason=change_reason,
                     roles=roles,
                     permissions=permissions,
                 ),
@@ -353,6 +356,7 @@ class AuthService:
         permissions = await self._get_user_permissions(user)
         from app.domains.auth.oidc.config import fresh_signing_enabled
         local_password_gate = not (self.db.info.get("oidc_session_id") and fresh_signing_enabled())
+        reason = password_change_reason(user) if local_password_gate else None
         return {
             "user_id": user.user_id,
             "username": user.username,
@@ -364,7 +368,8 @@ class AuthService:
             "phone": user.phone,
             "status": user.status,
             "mfa_enabled": user.mfa_enabled,
-            "force_password_change": requires_password_change(user) and local_password_gate,
+            "force_password_change": reason is not None,
+            "password_change_reason": reason,
             "last_login_at": user.last_login_at,
             "roles": [
                 {"role_id": r.role_id, "role_code": r.role_code, "role_name": r.role_name}
@@ -510,6 +515,7 @@ class AuthService:
                 # 但下游系统本地验签、不回调 MDM，不下发就不知道 → 拿临时密码的人照样能在
                 # LabOps / 批号 / 看板里干活。下游据此一律 403 并提示先去 MDM 改密码。
                 "must_change_password": requires_password_change(user, now),
+                "password_change_reason": password_change_reason(user, now),
                 "password_changed_at": user.password_changed_at.astimezone(UTC).isoformat()
                 if user.password_changed_at else None,
             },

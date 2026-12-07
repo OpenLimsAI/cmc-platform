@@ -2,6 +2,7 @@
 auth 域 Pydantic schemas
 """
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -35,6 +36,7 @@ class UserMe(BaseModel):
     status: str
     mfa_enabled: bool
     force_password_change: bool = False
+    password_change_reason: Literal["temporary", "expired"] | None = None
     last_login_at: datetime | None = None
 
     roles: list[RoleBrief] = Field(default_factory=list)
@@ -48,6 +50,7 @@ class LoginResponseUser(BaseModel):
     department: str | None = None
     title: str | None = None
     must_change_password: bool = False
+    password_change_reason: Literal["temporary", "expired"] | None = None
     roles: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
 

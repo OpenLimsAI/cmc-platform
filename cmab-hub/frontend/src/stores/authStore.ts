@@ -16,6 +16,7 @@ export interface HubUser {
   roles: string[] // MDM 角色码，如 SYS_ADMIN / CMC_USP_RESEARCHER
   permissions: string[]
   must_change_password?: boolean
+  password_change_reason?: 'temporary' | 'expired' | null
 }
 
 interface AuthState {

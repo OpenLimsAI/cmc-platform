@@ -29,7 +29,7 @@ from app.domains.auth.oidc.service import (
     require_origin,
     unseal,
 )
-from app.domains.auth.password_policy import requires_password_change
+from app.domains.auth.password_policy import password_change_reason, requires_password_change
 from app.domains.auth.services import AuthService
 from app.shared.permissions import get_current_user
 
@@ -143,6 +143,7 @@ async def oidc_session(request: Request, db: AsyncSession = Depends(get_db)):
         "user": {"user_id": user.user_id, "username": user.username, "full_name": user.full_name,
                  **db.info.get("oidc_identity_presentation", {}),
                  "department": user.department, "title": user.title, "must_change_password": requires_password_change(user) and not fresh_signing_enabled(),
+                 "password_change_reason": password_change_reason(user) if not fresh_signing_enabled() else None,
                  "roles": [role.role_code for role in user.roles], "permissions": permissions}}), headers=HEADERS)
 
 

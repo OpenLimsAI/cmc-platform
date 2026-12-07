@@ -57,6 +57,7 @@ export interface UserMe {
   status: string;
   mfa_enabled: boolean;
   force_password_change?: boolean;
+  password_change_reason?: 'temporary' | 'expired' | null;
   last_login_at?: string | null;
   roles: RoleBrief[];
   permissions: string[];
@@ -76,6 +77,7 @@ export interface LoginResponseUser {
   department?: string | null;
   title?: string | null;
   must_change_password?: boolean;
+  password_change_reason?: 'temporary' | 'expired' | null;
   roles: string[];
   permissions: string[];
 }

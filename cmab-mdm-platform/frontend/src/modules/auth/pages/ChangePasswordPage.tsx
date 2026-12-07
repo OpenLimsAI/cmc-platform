@@ -33,6 +33,7 @@ export function ChangePasswordPage() {
   const logout = useAuthStore((s) => s.logout);
   const clearMustChangePassword = useAuthStore((s) => s.clearMustChangePassword);
   const mustChangePassword = useAuthStore((s) => s.user?.must_change_password ?? false);
+  const passwordChangeReason = useAuthStore((s) => s.user?.password_change_reason ?? null);
   const authMode = useAuthStore((s) => s.authMode);
   const nativeAllowed = useAuthStore((s) => s.nativeLoginEnabled);
   const copy = passwordChangeText(authMode, nativeAllowed);
@@ -92,8 +93,20 @@ export function ChangePasswordPage() {
           <Alert
             type="error"
             showIcon
-            message="当前密码需要更新"
-            description="当前密码需要更新，完成改密后才能正常使用系统。新密码至少 8 位，包含大写、小写、数字和符号。"
+            message={
+              passwordChangeReason === 'expired'
+                ? '你的密码已超过有效期，请先修改'
+                : passwordChangeReason === 'temporary'
+                  ? '你正在使用临时密码，请先修改'
+                  : '当前密码需要更新'
+            }
+            description={
+              passwordChangeReason === 'expired'
+                ? '密码已超过有效期，完成改密后才能正常使用系统。新密码至少 8 位，包含大写、小写、数字和符号。'
+                : passwordChangeReason === 'temporary'
+                  ? '当前账号使用的是临时密码，完成改密后才能正常使用系统。新密码至少 8 位，包含大写、小写、数字和符号。'
+                  : '当前密码需要更新，完成改密后才能正常使用系统。新密码至少 8 位，包含大写、小写、数字和符号。'
+            }
             style={{ marginBottom: 16 }}
           />
         )}
