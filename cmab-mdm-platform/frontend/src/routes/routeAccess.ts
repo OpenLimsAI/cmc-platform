@@ -4,6 +4,7 @@ export interface RouteAccessRule {
   permission?: string;
   anyRead?: boolean;
   userAdmin?: boolean;
+  sysAdminOnly?: boolean;
 }
 
 export interface RouteAccessSubject {
@@ -22,6 +23,10 @@ export function resolveRouteFallback(
   rule: RouteAccessRule,
 ): string | null {
   if (subject.isAdmin) return null;
+
+  if (rule.sysAdminOnly) {
+    return subject.userAdminScope === 'department' ? '/admin/users' : '/';
+  }
 
   if (rule.userAdmin) {
     return subject.userAdminScope ? null : '/';

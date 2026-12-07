@@ -4,6 +4,8 @@
  */
 import { api, unwrap, unwrapList } from './client';
 import type {
+  AdminLoginHistoryItem,
+  AdminLoginHistoryQuery,
   AuditLogItem,
   AuditLogQuery,
   DeptAdminPolicy,
@@ -111,6 +113,12 @@ export const adminAuditApi = {
 export const adminSignaturesApi = {
   list: (query: SignatureQuery = {}) =>
     unwrapList<SignatureItem>(api.get('/signatures', { params: query })),
+};
+
+/** 全员登录记录（仅 SYS_ADMIN） */
+export const adminLoginHistoryApi = {
+  list: (query: AdminLoginHistoryQuery = {}) =>
+    unwrapList<AdminLoginHistoryItem>(api.get('/login-history', { params: query })),
 };
 
 /** 会话策略（权限 system:config；SYS_ADMIN 短路） */

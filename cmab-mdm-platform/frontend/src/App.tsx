@@ -140,6 +140,9 @@ const AuditLogPage = lazy(() =>
 const SignatureListPage = lazy(() =>
   import('./modules/admin/pages/SignatureListPage').then((m) => ({ default: m.SignatureListPage })),
 );
+const LoginHistoryPage = lazy(() =>
+  import('./modules/admin/pages/LoginHistoryPage').then((m) => ({ default: m.LoginHistoryPage })),
+);
 const SessionPolicyPage = lazy(() =>
   import('./modules/admin/pages/SessionPolicyPage').then((m) => ({
     default: m.SessionPolicyPage,
@@ -261,6 +264,9 @@ export default function App() {
                 <Route element={<PermissionRoute permission="audit:read" />}>
                   <Route path="/admin/audit-logs" element={<AuditLogPage />} />
                   <Route path="/admin/signatures" element={<SignatureListPage />} />
+                </Route>
+                <Route element={<PermissionRoute sysAdminOnly />}>
+                  <Route path="/admin/login-history" element={<LoginHistoryPage />} />
                 </Route>
                 <Route element={<PermissionRoute permission="role:manage" />}>
                   <Route path="/admin/roles" element={<RoleListPage />} />

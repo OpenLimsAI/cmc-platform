@@ -73,3 +73,12 @@ test('read-only MDM user can access dashboard and allowed domain read, but not c
   assert.equal(resolveRouteFallback(reader, { permission: 'substance:read' }), '/');
   assert.equal(resolveRouteFallback(reader, { userAdmin: true }), '/');
 });
+
+test('sysAdminOnly routes (e.g. /admin/login-history) allow only SYS_ADMIN', () => {
+  const sysAdmin = subject({ isAdmin: true, userAdminScope: 'all' });
+  const auditor = subject({ permissions: ['audit:read', 'user:manage', 'system:config'], userAdminScope: 'all' });
+  const deptAdmin = subject({ permissions: [], userAdminScope: 'department' });
+  assert.equal(resolveRouteFallback(sysAdmin, { sysAdminOnly: true }), null);
+  assert.equal(resolveRouteFallback(auditor, { sysAdminOnly: true }), '/');
+  assert.equal(resolveRouteFallback(deptAdmin, { sysAdminOnly: true }), '/admin/users');
+});

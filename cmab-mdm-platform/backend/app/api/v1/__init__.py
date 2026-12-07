@@ -5,6 +5,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin_audit,
+    admin_login_history,
     admin_roles,
     admin_users,
     assets,
@@ -52,6 +53,9 @@ api_router.include_router(
 )
 api_router.include_router(
     admin_audit.signatures_router, prefix="/signatures", tags=["admin-signatures"]
+)
+api_router.include_router(
+    admin_login_history.router, prefix="/login-history", tags=["admin-login-history"]
 )
 # Phase 5.B：仪表盘聚合
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
