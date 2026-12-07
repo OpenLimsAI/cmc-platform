@@ -61,11 +61,24 @@ async def test_full_lifecycle(admin_client, unique_suffix):
 
 
 @pytest.mark.asyncio
-async def test_terminate_from_any_open_state(admin_client, unique_suffix):
-    """terminate 应允许从 proposed / initiated / active / on_hold 四个状态进入"""
+async def test_terminate_only_after_start(admin_client, unique_suffix):
+    """terminate 仅允许从已启动项目（active / on_hold）进入；未启动项目应走 cancel"""
     for from_status, prep_actions in [
         ("proposed", []),
         ("initiated", ["approve"]),
+    ]:
+        code = await _create_project(admin_client, unique_suffix, f"reject_term_{from_status}")
+        for act in prep_actions:
+            await _state_post(admin_client, code, act, f"pytest prep {act}")
+        resp = await _state_post(
+            admin_client, code, "terminate", f"pytest terminate from {from_status}"
+        )
+        assert resp.status_code == 422, (
+            f"terminate from {from_status} 应返回 422，实际 {resp.status_code}: {resp.text}"
+        )
+        assert resp.json()["meta"]["error"]["type"] == "state_invalid"
+
+    for from_status, prep_actions in [
         ("active", ["approve", "start"]),
         ("on_hold", ["approve", "start", "hold"]),
     ]:

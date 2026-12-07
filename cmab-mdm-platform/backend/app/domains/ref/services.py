@@ -9,7 +9,7 @@ DM-MDM-001 V1.0 §11：
 业务规则（V1.1 §11.1 设计原则）：
   - SUBSTANCE_STATUS_FORBID_LINK：obsoleted 物质不允许参与新关联
   - ASSET_STATUS_FORBID_LINK：terminated 资产不允许参与新关联（业务侧已停止开发）
-  - PROJECT_STATUS_FORBID_LINK：terminated 项目不允许参与新关联（与 asset/substance 同等要求）
+  - PROJECT_STATUS_FORBID_LINK：terminated / cancelled 项目不允许参与新关联（与 asset/substance 同等要求）
 软删除 deleted_at（取消引用），保留审计。
 """
 from datetime import UTC, datetime
@@ -41,7 +41,7 @@ from app.domains.srs.models import Substance
 # 关联业务规则
 SUBSTANCE_STATUS_FORBID_LINK = {"obsoleted"}
 ASSET_STATUS_FORBID_LINK = {"terminated"}
-PROJECT_STATUS_FORBID_LINK = {"terminated"}
+PROJECT_STATUS_FORBID_LINK = {"terminated", "cancelled"}
 
 
 # ============== §11.2 ProjectSubstance ==============

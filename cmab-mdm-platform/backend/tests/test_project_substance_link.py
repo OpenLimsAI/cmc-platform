@@ -205,6 +205,28 @@ async def test_link_terminated_project_rejected(admin_client, unique_suffix):
 
 
 @pytest.mark.asyncio
+async def test_link_cancelled_project_rejected(admin_client, unique_suffix):
+    """cancelled project 与 terminated 一致，不允许新建物质关联"""
+    pcode = await _new_project(admin_client, f"{unique_suffix}_c")
+    scode = await _new_substance(admin_client, f"{unique_suffix}_c")
+    r = await admin_client.post(
+        f"/api/v1/projects/{pcode}:cancel",
+        json={
+            "comment": "pytest 取消立项 ≥5",
+            "signature": {"password": "__REDACTED_SEED_PASSWORD_1__", "reason": "pytest cancel 签名"},
+        },
+    )
+    assert r.status_code == 200, r.text
+
+    resp = await admin_client.post(
+        f"/api/v1/projects/{pcode}/substances",
+        json={"substance_code": scode, "relation_type": "primary"},
+    )
+    assert resp.status_code == 400
+    assert "cancelled" in resp.text
+
+
+@pytest.mark.asyncio
 async def test_link_audit_inherits_project_code(admin_client, unique_suffix):
     """ref.project_substance 触发器写 audit_log 时 entity_code 应是 project_code"""
     pcode = await _new_project(admin_client, unique_suffix)

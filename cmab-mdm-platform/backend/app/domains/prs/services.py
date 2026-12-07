@@ -59,9 +59,8 @@ STATE_MACHINE: dict[str, dict[str, str]] = {
     "hold":      {"active": "on_hold"},
     "resume":    {"on_hold": "active"},
     "complete":  {"active": "completed"},
+    # 已启动/暂停项目走 terminate；尚未启动项目（proposed / initiated）走 cancel
     "terminate": {
-        "proposed": "terminated",
-        "initiated": "terminated",
         "active": "terminated",
         "on_hold": "terminated",
     },
