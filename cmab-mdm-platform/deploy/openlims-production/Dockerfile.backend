@@ -1,0 +1,17 @@
+# OpenLIMS 公网生产（prometheus / cmab-mdm-maibo）后端镜像：只替换应用代码层。
+#
+# 必须基于已信任内网 iam-proxy 根证书（maibo-caddy-root）的生产运行时基础镜像构建。
+# 直接使用 backend/Dockerfile 会丢失该证书层，后端访问 https://iam.openlims.ai（容器内解析到
+# iam-proxy）时 TLS 校验失败，导致 /api/v1/auth/oidc/login 返回 50311「统一登录未启用或配置不可用」。
+# 构建与上线前自检统一使用同目录 build-and-verify.sh。
+ARG RUNTIME_BASE=cmab-mdm:maibo-4777522-backend
+FROM ${RUNTIME_BASE}
+ARG SOURCE_REVISION
+USER root
+WORKDIR /app
+RUN rm -rf /app/app /app/alembic
+COPY --chown=app:app app ./app
+COPY --chown=app:app alembic ./alembic
+COPY --chown=app:app alembic.ini pyproject.toml uv.lock ./
+LABEL org.opencontainers.image.revision=${SOURCE_REVISION}
+USER app

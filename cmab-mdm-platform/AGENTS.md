@@ -17,6 +17,11 @@ CMAB MDM Portal —— 生物制药 CMC 主数据平台,五域:SRS(物质)/PRS(�
 - **禁止运行任何会灌 demo 或重置库的命令**:`make seed-demo`、`make seed --demo`、`make reset-db`、`app.scripts.seed_real_demo` 等——除非用户**明确**要求。`make seed`(基线种子)同样先确认。
 - **测试只能走 `make test-be`**(隔离 `cmab_test` 库)。**绝对禁止** `make test-be-dev` 或在容器里直跑 `pytest`——会打到 dev 库 `cmab_mdm`,污染真实物料/设备数据。
 
+## OpenLIMS 公网生产镜像（2026-12-07 起强制）
+
+- `prometheus` 上的 `cmab-mdm-maibo-backend-1` / `web-1` 镜像**只能**用 `deploy/openlims-production/build-and-verify.sh` 构建：基于已信任内网 `iam-proxy` 根证书的运行时基础镜像替换应用层，并在切换前自检 OIDC discovery。**禁止**直接用 `backend/Dockerfile` 构建生产镜像（会丢失证书信任，统一登录返回 50311，全员无法登录）。
+- 切换后必须核验 `/mdm/api/v1/auth/oidc/login` 返回 `303` 跳转 IAM，失败立即回滚。详见 `deploy/openlims-production/README.md`。
+
 ## Mac 运行与工具链（2026-12-02 起）
 
 - 日常前后端在 Mac 原生运行：Python 3.12 `backend/.venv` + Node.js/pnpm/Vite，由 `com.qingcheng.cmab-mdm.backend/frontend` LaunchAgent 托管，仅监听 `127.0.0.1:18000/15173`，经 Hub `/mdm/` 访问。数据库/Redis 保留既有 Docker 容器与数据卷；Linux 原生部署方式不变。
