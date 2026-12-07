@@ -6,7 +6,8 @@ import { useAuthStore } from '@/stores/authStore';
  * 部门管理员（DEPT_ADMIN，范围=本部门）直接回到用户页，而不是进页面后看 403。
  */
 export function FullAdminRoute() {
-  const deptScoped = useAuthStore((s) => s.userAdminScope === 'department');
-  if (deptScoped) return <Navigate to="/admin/users" replace />;
+  const scope = useAuthStore((s) => s.userAdminScope);
+  if (scope === 'department') return <Navigate to="/admin/users" replace />;
+  if (scope !== 'all') return <Navigate to="/" replace />;
   return <Outlet />;
 }

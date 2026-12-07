@@ -13,6 +13,8 @@ export function ProtectedRoute() {
 
   if (!authenticated) {
     const path = location.pathname;
+    // 主动退出不带上一个账号的停留路径，避免换用低权限账号登录时被重定向进管理员页面
+    if (exitReason === 'logout') return <Navigate to="/login?reason=logout" replace />;
     if (exitReason) return <Navigate to={authFailureLoginPath(path, location.search, exitReason)} replace />;
     const keepRedirect = !NO_REDIRECT_BACK.some((p) => path.startsWith(p));
     if (!keepRedirect) return <Navigate to="/login" replace />;

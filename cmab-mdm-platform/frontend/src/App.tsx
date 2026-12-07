@@ -7,7 +7,7 @@ import { AppUpdateWatcher } from './shared/appUpdate';
 import { LoginPage } from './modules/auth/pages/LoginPage';
 import { MainLayout } from './shared/layouts/MainLayout';
 import { ProtectedRoute } from './routes/ProtectedRoute';
-import { FullAdminRoute } from './routes/FullAdminRoute';
+import { PermissionRoute } from './routes/PermissionRoute';
 import { HomeRedirect } from './routes/HomeRedirect';
 import { PMProjectContextPage } from './modules/projects/pages/PMProjectContextPage';
 import { NotFoundPage } from './modules/common/NotFoundPage';
@@ -177,57 +177,100 @@ export default function App() {
             <Route element={<ProtectedRoute />}>
               <Route element={<MainLayout />}>
                 <Route path="/" element={<HomeRedirect />} />
-                <Route path="/dashboard" element={<DashboardPage />} />
+                <Route element={<PermissionRoute anyRead />}>
+                  <Route path="/dashboard" element={<DashboardPage />} />
+                </Route>
 
                 {/* SRS */}
-                <Route path="/substances" element={<SubstanceListPage />} />
-                <Route path="/substances/new" element={<SubstanceCreatePage />} />
-                <Route path="/substances/:code" element={<SubstanceDetailPage />} />
-                <Route path="/substances/:code/edit" element={<SubstanceEditPage />} />
+                <Route element={<PermissionRoute permission="substance:read" />}>
+                  <Route path="/substances" element={<SubstanceListPage />} />
+                  <Route path="/substances/:code" element={<SubstanceDetailPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="substance:create" />}>
+                  <Route path="/substances/new" element={<SubstanceCreatePage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="substance:update" />}>
+                  <Route path="/substances/:code/edit" element={<SubstanceEditPage />} />
+                </Route>
 
                 {/* PRS */}
-                <Route path="/projects" element={<ProjectListPage />} />
-                <Route path="/projects/new" element={<ProjectCreatePage />} />
-                <Route path="/projects/:code" element={<ProjectDetailPage />} />
+                <Route element={<PermissionRoute permission="project:read" />}>
+                  <Route path="/projects" element={<ProjectListPage />} />
+                  <Route path="/projects/:code" element={<ProjectDetailPage />} />
                   <Route path="/pm-projects/:pmProjectId" element={<PMProjectContextPage />} />
-                <Route path="/projects/:code/edit" element={<ProjectEditPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="project:create" />}>
+                  <Route path="/projects/new" element={<ProjectCreatePage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="project:update" />}>
+                  <Route path="/projects/:code/edit" element={<ProjectEditPage />} />
+                </Route>
 
                 {/* ARS */}
-                <Route path="/assets" element={<AssetListPage />} />
-                <Route path="/assets/new" element={<AssetCreatePage />} />
-                <Route path="/assets/:code" element={<AssetDetailPage />} />
-                <Route path="/assets/:code/edit" element={<AssetEditPage />} />
+                <Route element={<PermissionRoute permission="asset:read" />}>
+                  <Route path="/assets" element={<AssetListPage />} />
+                  <Route path="/assets/:code" element={<AssetDetailPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="asset:create" />}>
+                  <Route path="/assets/new" element={<AssetCreatePage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="asset:update" />}>
+                  <Route path="/assets/:code/edit" element={<AssetEditPage />} />
+                </Route>
 
                 {/* MM (Phase 4.A) */}
-                <Route path="/materials" element={<MaterialListPage />} />
-                <Route path="/materials/new" element={<MaterialCreatePage />} />
-                <Route path="/materials/:code" element={<MaterialDetailPage />} />
-                <Route path="/materials/:code/edit" element={<MaterialEditPage />} />
+                <Route element={<PermissionRoute permission="material:read" />}>
+                  <Route path="/materials" element={<MaterialListPage />} />
+                  <Route path="/materials/:code" element={<MaterialDetailPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="material:create" />}>
+                  <Route path="/materials/new" element={<MaterialCreatePage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="material:update" />}>
+                  <Route path="/materials/:code/edit" element={<MaterialEditPage />} />
+                </Route>
 
                 {/* EQP 设备主数据域 */}
-                <Route path="/equipments" element={<EquipmentListPage />} />
-                <Route path="/equipments/new" element={<EquipmentCreatePage />} />
-                <Route path="/equipments/:code" element={<EquipmentDetailPage />} />
-                <Route path="/equipments/:code/edit" element={<EquipmentEditPage />} />
+                <Route element={<PermissionRoute permission="equipment:read" />}>
+                  <Route path="/equipments" element={<EquipmentListPage />} />
+                  <Route path="/equipments/:code" element={<EquipmentDetailPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="equipment:create" />}>
+                  <Route path="/equipments/new" element={<EquipmentCreatePage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="equipment:update" />}>
+                  <Route path="/equipments/:code/edit" element={<EquipmentEditPage />} />
+                </Route>
 
                 {/* 靶点域 tgt */}
-                <Route path="/targets" element={<TargetListPage />} />
-                <Route path="/targets/new" element={<TargetCreatePage />} />
-                <Route path="/targets/:code" element={<TargetDetailPage />} />
-                <Route path="/targets/:code/edit" element={<TargetEditPage />} />
+                <Route element={<PermissionRoute permission="target:read" />}>
+                  <Route path="/targets" element={<TargetListPage />} />
+                  <Route path="/targets/:code" element={<TargetDetailPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="target:create" />}>
+                  <Route path="/targets/new" element={<TargetCreatePage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="target:update" />}>
+                  <Route path="/targets/:code/edit" element={<TargetEditPage />} />
+                </Route>
 
                 {/* 系统管理（Phase 5.A：M5.1 用户 / M5.2 角色权限 / M5.3 审计签名）*/}
-                <Route path="/admin/users" element={<UserListPage />} />
-                <Route path="/admin/audit-logs" element={<AuditLogPage />} />
-                <Route path="/admin/signatures" element={<SignatureListPage />} />
-                {/* 部门管理员（DEPT_ADMIN）只有用户页；下面几页仅全公司范围管理员可进 */}
-                <Route element={<FullAdminRoute />}>
+                <Route element={<PermissionRoute userAdmin />}>
+                  <Route path="/admin/users" element={<UserListPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="audit:read" />}>
+                  <Route path="/admin/audit-logs" element={<AuditLogPage />} />
+                  <Route path="/admin/signatures" element={<SignatureListPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="role:manage" />}>
                   <Route path="/admin/roles" element={<RoleListPage />} />
                   <Route path="/admin/permissions" element={<PermissionListPage />} />
+                </Route>
+                <Route element={<PermissionRoute permission="system:config" />}>
                   <Route path="/admin/session-policy" element={<SessionPolicyPage />} />
                   <Route path="/admin/dept-admin-policy" element={<DeptAdminPolicyPage />} />
                 </Route>
-                <Route path="/admin/*" element={<Navigate to="/admin/users" replace />} />
+                <Route path="/admin/*" element={<Navigate to="/" replace />} />
 
                 {/* M5.3 审计页接入后，旧的 /audit/* 兜底重定向到全局审计 */}
                 <Route path="/audit/*" element={<Navigate to="/admin/audit-logs" replace />} />

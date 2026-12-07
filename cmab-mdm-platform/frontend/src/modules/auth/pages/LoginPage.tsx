@@ -47,7 +47,8 @@ export function LoginPage() {
   const native = nativeLoginSelected(oidcEnabled, nativeEnabled, searchParams.get('native') === '1');
   const oidcError = searchParams.get('oidc_error');
   const reason = searchParams.get('reason');
-  const returnTo = safeAuthReturnTo(searchParams.get('redirect')) ?? '/';
+  const returnTo =
+    reason === 'logout' ? '/' : (safeAuthReturnTo(searchParams.get('redirect')) ?? '/');
 
   useEffect(() => {
     // Return/error/logout pages are deliberately stable: no redirect loop or
