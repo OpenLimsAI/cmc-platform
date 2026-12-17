@@ -100,7 +100,8 @@ async def test_grant_change_role_and_revoke_with_audit(session_factory):
         assert any(r["code"] == "SYS_ADMIN" for r in state["roles"])
         user = (await db.execute(select(User).where(User.username == f"pa-u-{suffix}"))).scalar_one()
         audits = (await db.execute(select(AuditLog).where(AuditLog.entity_table == "user", AuditLog.entity_id == user.user_id))).scalars().all()
-        assert {a.action for a in audits} == {"CREATE", "UPDATE", "DISABLE"}
+        assert {a.action for a in audits} == {"CREATE", "PERMISSION_CHANGE"}
+        assert len(audits) == 3
         assert all(a.username == f"pa-admin-{suffix}" and a.extra["via"] == "portal_accounts" for a in audits)
 
     async with session_factory() as db:

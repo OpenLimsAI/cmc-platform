@@ -164,7 +164,7 @@ async def apply(db: AsyncSession, *, actor_subject: str, subject: str, username:
         user.updated_by = actor.user_id
         identity.active = False
         summary = f"门户账号管理停用主数据访问 {user.username}"
-        action = "DISABLE"
+        action = "PERMISSION_CHANGE"
     else:
         assert role is not None
         if user is None:
@@ -200,7 +200,7 @@ async def apply(db: AsyncSession, *, actor_subject: str, subject: str, username:
         await db.execute(delete(UserRole).where(UserRole.user_id == user.user_id))
         db.add(UserRole(user_id=user.user_id, role_id=role.role_id, granted_by=actor.user_id))
         summary = f"门户账号管理开通主数据访问 {user.username}（{role_code}）"
-        action = "UPDATE" if before["linked"] else "CREATE"
+        action = "PERMISSION_CHANGE" if before["linked"] else "CREATE"
         extra["granted_role"] = role_code
 
     await db.flush()
