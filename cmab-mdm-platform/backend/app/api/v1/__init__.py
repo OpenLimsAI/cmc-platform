@@ -15,6 +15,7 @@ from app.api.v1 import (
     materials,
     oidc,
     pm_links,
+    portal_access,
     projects,
     search,
     substances,
@@ -25,6 +26,7 @@ from app.api.v1 import (
 api_router = APIRouter()
 api_router.include_router(oidc.router, prefix="/auth/oidc", tags=["oidc"])
 api_router.include_router(pm_links.router, tags=["pm-integration"])
+api_router.include_router(portal_access.router, tags=["portal-integration"])
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(substances.router, prefix="/substances", tags=["substances"])
 api_router.include_router(projects.router, prefix="/projects", tags=["projects"])
