@@ -90,7 +90,8 @@ async def _user_by_subject(db: AsyncSession, issuer: str, subject: str) -> tuple
     if identity is None:
         return None, None
     user = (await db.execute(select(User).options(selectinload(User.roles)).where(
-        User.user_id == identity.user_id, User.deleted_at.is_(None)))).scalar_one_or_none()
+        User.user_id == identity.user_id, User.deleted_at.is_(None))
+        .execution_options(populate_existing=True))).scalar_one_or_none()
     return user, identity
 
 
