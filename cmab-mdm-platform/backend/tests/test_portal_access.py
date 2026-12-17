@@ -79,8 +79,8 @@ async def test_grant_change_role_and_revoke_with_audit(session_factory):
     suffix = uuid.uuid4().hex[:8]
     actor = await _linked_admin(session_factory, suffix)
     target = f"user-sub-{suffix}"
-    common = dict(actor_subject=actor, subject=target, username=f"pa-u-{suffix}", email=f"pa-u-{suffix}@example.test",
-                  full_name="新成员", reason="门户账号管理开通测试")
+    common = {"actor_subject": actor, "subject": target, "username": f"pa-u-{suffix}",
+              "email": f"pa-u-{suffix}@example.test", "full_name": "新成员", "reason": "门户账号管理开通测试"}
     async with session_factory() as db:
         granted = await portal_access.apply(db, role_code="READ_ONLY_USER", **common)
     assert granted["enabled"] and granted["role_codes"] == ["READ_ONLY_USER"]

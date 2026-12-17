@@ -1,6 +1,5 @@
 """Private server-to-server endpoints: the workbench portal administers MDM access (signed, not browser-facing)."""
 import json
-from typing import TypeVar
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -14,7 +13,6 @@ from app.domains.auth import portal_access
 router = APIRouter(prefix="/integration/portal/mdm-access")
 
 Subject = Field(min_length=1, max_length=255)
-BodyT = TypeVar("BodyT", bound=BaseModel)
 
 
 class DescribeRequest(BaseModel):
@@ -34,7 +32,7 @@ class ApplyRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=1000)
 
 
-async def _signed_body(request: Request, model: type[BodyT]) -> BodyT:
+async def _signed_body[BodyT: BaseModel](request: Request, model: type[BodyT]) -> BodyT:
     raw = (await request.body()).decode("utf-8", errors="replace")
     portal_access.verify_portal_token(request.headers.get("authorization", ""), request.url.path, raw)
     try:
