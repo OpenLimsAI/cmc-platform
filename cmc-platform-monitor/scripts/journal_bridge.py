@@ -39,7 +39,7 @@ def sanitize(content):
     for line in content.splitlines():
         raw=json.loads(line);message=str(raw.get('MESSAGE',''))
         # Program output is reduced to the exact device lifecycle marker.
-        marker=re.search(r'(>>>|<<<) \[(day|night)\] (?:开始采集 )?(flex2|vicell)(?: 完成| 失败，退出码 \d+)?',message)
+        marker=re.search(r'(>>>|<<<) \[(day|night)\] (?:开始采集 )?(flex2|vicell|biacore:CZC1079M4B_Biacore|biacore:SA18215201_Biacore|spectramax:WIN-PT98HKGBH9T_SpectraMax190)(?: 完成| 失败，退出码 \d+)?',message)
         manager=(str(raw.get('_PID'))=='1' or raw.get('SYSLOG_IDENTIFIER')=='systemd')
         if manager and (message.startswith(('Starting ','Started ','Finished ','Failed to start')) or re.match(r'^[a-z0-9-]+\.service: (Deactivated successfully|Failed with result|Main process exited)',message)):
             safe=message[:1000]

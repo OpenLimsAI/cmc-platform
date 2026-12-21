@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timedelta
 from uuid import uuid4
 from .domain import UTC, SH, Snapshot, Run, UpstreamRisk, assess, archive_issue, batch_time, describe_current_upstream
-from .archive import device_runs,PARENTS
+from .archive import device_runs,DEVICE_PARENTS
 
 class WorkerReader:
     def __init__(self,settings):self.settings=settings
@@ -74,9 +74,10 @@ class Engine:
             for obs,runs in results:observations.append(obs);all_runs.extend(runs)
             for task in self.tasks:
                 if not task.archive_device:continue
-                parents=[r for r in all_runs if r.task_key in PARENTS]
+                parent_keys=DEVICE_PARENTS[task.archive_device]
+                parents=[r for r in all_runs if r.task_key in parent_keys]
                 runs=device_runs(task,parents)
-                gaps=[f'{o.task.name}: {g}' for o in observations if o.task.key in PARENTS for g in o.gaps]
+                gaps=[f'{o.task.name}: {g}' for o in observations if o.task.key in parent_keys for g in o.gaps]
                 if gaps and not runs and prev:
                     old=next((o for o in prev.tasks if o.task.key==task.key),None)
                     if old and old.last_run:runs=[old.last_run]

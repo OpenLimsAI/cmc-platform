@@ -9,14 +9,17 @@ const definitions:[string,string,Kind,string,string[],State,string][]=[
  ['nova','Nova 检测数据','etl','rd-nova-etl',['12:05','16:20'],'warning','执行完成，部分记录失败'],
  ['ingest-vicell','Vi-CELL 文件归档','backup','cmc-instrument-ingest',['02:00','11:45','16:00'],'success','文件归档完成，SHA256校验通过'],
  ['ingest-nova','Nova FLEX2 文件归档','backup','cmc-instrument-ingest',['02:00','11:45','16:00'],'success','检查完成，无需新增归档'],
+ ['ingest-biacore-czc','Biacore CZC1079M4B 文件归档','backup','cmc-instrument-ingest',['02:00'],'success','文件归档完成，SHA256校验通过'],
+ ['ingest-biacore-sa18','Biacore SA18215201 文件归档','backup','cmc-instrument-ingest',['02:00'],'success','检查完成，无需新增归档'],
+ ['ingest-spectramax','SpectraMax 190 文件归档','backup','cmc-instrument-ingest',['02:00'],'success','文件归档完成，SHA256校验通过'],
  ['mdm-backup','MDM 数据库备份','backup','cmab-mdm-platform',['02:00'],'warning','备份完成，恢复未验证'],
  ['heartbeat-check','仪器心跳巡检','monitor','cmc-instrument-ingest',['09:00'],'success','检查完成'],
  ['training-sync','批号培训库同步','sync','rd-batch-registry',['00:00'],'success','同步完成'],
- ['biacore','Biacore 外部备份','backup','external',[],'unknown','尚未接入'],
+ ['biacore','Biacore 旧外部备份（已转统一归档）','backup','external',[],'disabled','已停用'],
  ['xevo','XEVO 外部备份','backup','external',[],'unknown','尚未接入'],
  ['empower','Empower 外部备份','backup','external',[],'unknown','尚未接入'],
  ['avant','AVANT 历史备份','backup','external',[],'unknown','尚未接入'],
- ['biacore-history','Biacore 历史目录','backup','external',[],'unknown','尚未接入'],
+ ['biacore-history','Biacore 历史目录（已转统一归档）','backup','external',[],'disabled','已停用'],
  ['retired-qc-lims','旧 QC ETL（已归档）','etl','qc_lims_etl',[],'disabled','已停用']]
 function makeRun(key:string,state:State,index=0):Run{
  const finish=iso(2+24*index);const duration=key==='lucullus'?1120:60
@@ -28,7 +31,8 @@ function nextSchedule(times:string[]):string{
 }
 export function demoSnapshot():Snapshot{
  const observations:Observation[]=definitions.map(([key,name,kind,project,times,state,label])=>{
-  const task:Task={key,name,kind,project,scope:'模拟 / 示例环境',archive_device:key==='ingest-vicell'?'vicell':key==='ingest-nova'?'flex2':null,enabled:state==='disabled'?false:state==='unknown'?null:true,times,timeout_minutes:30,notes:key==='biacore'?['备份方式（用户说明）：设备工作站自动备份到NAS，后续拟纳入cmc-instrument-ingest统一管理','具体计划与恢复证据尚未核实，集中接管未实施']:key.startsWith('ingest')?['按本设备同一次文件归档和SHA256核对判断']:kind==='backup'?['校验仅证明已有清单范围，未验证恢复能力']:[]}
+  const deviceMap:Record<string,Task['archive_device']>={'ingest-vicell':'vicell','ingest-nova':'flex2','ingest-biacore-czc':'biacore:CZC1079M4B_Biacore','ingest-biacore-sa18':'biacore:SA18215201_Biacore','ingest-spectramax':'spectramax:WIN-PT98HKGBH9T_SpectraMax190'}
+  const task:Task={key,name,kind,project,scope:'模拟 / 示例环境',archive_device:deviceMap[key]??null,enabled:state==='disabled'?false:state==='unknown'?null:true,times,timeout_minutes:30,notes:key==='biacore'||key==='biacore-history'?['已纳入 cmc-instrument-ingest 统一只读夜班归档；本条仅保留历史登记']:key.startsWith('ingest')?['按本设备同一次文件归档和SHA256核对判断']:kind==='backup'?['校验仅证明已有清单范围，未验证恢复能力']:[]}
   return {task,observed_at:base.toISOString(),collection_status:state==='unknown'?'unavailable':'ok',state,label,reasons:state==='failed'?['模拟失败，查看历史了解原因']:state==='warning'?['执行已完成，仍有校验或验证提醒']:[],last_run:['unknown','disabled'].includes(state)?null:makeRun(key,state),next_at:times.length?nextSchedule(times):null,gaps:state==='unknown'?['外部调度及开关尚未核实']:[]}
  })
  return {id:'demo-snapshot',collected_at:base.toISOString(),trigger:'daily_safety',tasks:observations,mode:'demo',gaps:['模拟数据不代表 Linux 当前运行状态','外部来源未全部接入'],inventory_version:'demo',rule_version:'v1'}

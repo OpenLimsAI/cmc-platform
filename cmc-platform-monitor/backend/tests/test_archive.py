@@ -114,12 +114,14 @@ def test_missing_device_terminal_cannot_borrow_other_success():
 def test_public_inventory_hides_sources_but_retains_producer_registration():
  tasks=load_tasks(config().inventory_path)
  visible=[t for t in tasks if t.visible]
- assert len(visible)==16 and len([t for t in visible if t.enabled is True])==10
+ assert len(visible)==19 and len([t for t in visible if t.enabled is True])==13
  assert {t.key for t in tasks if not t.visible}=={'ingest-day','ingest-night'}
  assert all(t.producer_users==['flex2ingest'] for t in tasks if not t.visible)
+ assert {t.key for t in visible if t.enabled is False}=={'biacore','biacore-history','retired-qc-lims'}
+ assert {t.key for t in visible if t.enabled is None}=={'xevo','empower','avant'}
  s=Snapshot(id='test',collected_at=AT,trigger='test',tasks=[assess(t,[],AT) for t in tasks])
- assert len(public_snapshot(s)['tasks'])==16
- assert len(public_snapshot(s,include_hidden=True)['tasks'])==18
+ assert len(public_snapshot(s)['tasks'])==19
+ assert len(public_snapshot(s,include_hidden=True)['tasks'])==21
 
 async def test_engine_derives_devices_without_extra_workers_or_mixed_upstream(tmp_path):
  r=parent(vicell='failed')
@@ -285,3 +287,108 @@ def test_historical_upstream_message_names_actual_risk(status,finish,integrity,e
  r=Run(id='archive',task_key='ingest-vicell',start=AT,status=status,
        finish=AT+timedelta(seconds=finish) if finish else None,integrity=integrity)
  assert expected in archive_issue(r,AT+timedelta(seconds=30))
+
+
+NIGHT_ONLY_DEVICES=[
+ ('ingest-biacore-czc','biacore:CZC1079M4B_Biacore','CZC1079M4B_Biacore'),
+ ('ingest-biacore-sa18','biacore:SA18215201_Biacore','SA18215201_Biacore'),
+ ('ingest-spectramax','spectramax:WIN-PT98HKGBH9T_SpectraMax190','WIN-PT98HKGBH9T_SpectraMax190'),
+]
+
+
+def night_only_task(key,archive_dev):
+ return Task(key=key,name=key,kind='backup',project='cmc-instrument-ingest',
+             adapter='archive_device',archive_device=archive_dev,times=['02:00'],
+             slot_effective_dates={'02:00':'2026-12-22'},timeout_minutes=240,slot_timeouts={'02:00':240})
+
+
+def night_five_parent(at,states=None,include_new=True):
+ states=states or {}
+ devices=[('flex2',1,3),('vicell',13,15)]
+ if include_new:
+  devices=[('flex2',1,3),('biacore:CZC1079M4B_Biacore',4,6),('biacore:SA18215201_Biacore',7,9),
+           ('spectramax:WIN-PT98HKGBH9T_SpectraMax190',10,12),('vicell',13,15)]
+ any_failed=any(states.get(d,'success')=='failed' for d,_,_ in devices)
+ r=Run(id=f'ingest-night:unit:{at.strftime("%Y%m%d")}',task_key='ingest-night',start=at,finish=at+timedelta(seconds=20),
+       status='failed' if any_failed else 'success',source_kind='systemd',archive_mode='night')
+ entries=[]
+ for d,begin,end in devices:
+  st=states.get(d,'success')
+  for when,msg in [(begin,f'>>> [night] 开始采集 {d}'),(end,f'<<< [night] {d} '+('完成' if st=='success' else '失败，退出码 1'))]:
+   entries.append({'MESSAGE':msg,'__REALTIME_TIMESTAMP':str(int((at+timedelta(seconds=when)).timestamp()*1e6))})
+ r.evidence=[evidence('journal','instrument-ingest-night.service','\n'.join(e['MESSAGE'] for e in entries))]
+ r.children=lifecycle(entries,'night',r)
+ return r
+
+
+def write_machine_report(root,r,dev,machine,content=None):
+ c=next(c for c in r.children if c['name']==dev)
+ stamp=datetime.fromisoformat(c['start']).astimezone(SH).strftime('%Y%m%d_%H%M%S')
+ folder=root/'Checksums'/machine;folder.mkdir(parents=True,exist_ok=True)
+ p=folder/f'{machine}_SHA256_Compare_v1_0_0_{stamp}.csv'
+ p.write_text(HEADER+(content if content is not None else 'PRIVATE,'+'a'*64+','+'a'*64+',MATCH\n'))
+ return p
+
+
+async def test_night_only_biacore_and_spectramax_ignore_day_and_pre_effective_history(tmp_path,monkeypatch):
+ now=datetime(2026,12,21,22,15,tzinfo=SH)
+ class Clock(datetime):
+  @classmethod
+  def now(cls,tz=None):return now.astimezone(tz)
+ monkeypatch.setattr('app.engine.datetime',Clock)
+ pre_night=night_five_parent(datetime(2026,12,21,2,0,tzinfo=SH),include_new=False)
+ write_machine_report(tmp_path,pre_night,'flex2','T281240040C_Nova')
+ write_machine_report(tmp_path,pre_night,'vicell','C4V61257XH_ViCell')
+ Reader(config()).instrument_evidence(pre_night,tmp_path)
+ day_run=parent(mode='day',at=datetime(2026,12,21,16,0,tzinfo=SH))
+ for d,m in [('flex2','T281240040C_Nova'),('vicell','C4V61257XH_ViCell')]:
+  write_machine_report(tmp_path,day_run,d,m)
+ Reader(config()).instrument_evidence(day_run,tmp_path)
+ class Source:
+  async def read(self,t,*args):
+   if t.key=='ingest-day':return [day_run],['模拟日班采集失败']
+   if t.key=='ingest-night':return [pre_night],[]
+   return [],[]
+ parents=[Task(key='ingest-day',name='day',kind='backup',project='cmc-instrument-ingest',adapter='systemd',visible=False),
+          Task(key='ingest-night',name='night',kind='backup',project='cmc-instrument-ingest',adapter='systemd',visible=False)]
+ new_tasks=[night_only_task(k,d) for k,d,_ in NIGHT_ONLY_DEVICES]
+ s=await Engine(config(),[*parents,device('flex2'),device('vicell'),*new_tasks],MemoryStore(),Source()).collect()
+ by_key={o.task.key:o for o in s.tasks}
+ for k,_,_ in NIGHT_ONLY_DEVICES:
+  assert by_key[k].gaps==[]
+  assert by_key[k].last_run is None
+  assert by_key[k].label=='尚无运行记录'
+  assert by_key[k].next_at==datetime(2026,12,22,2,0,tzinfo=SH)
+
+
+async def test_five_device_night_batch_isolates_failure_and_verifies_sha(tmp_path,monkeypatch):
+ at=datetime(2026,12,22,2,0,tzinfo=SH)
+ now=datetime(2026,12,22,2,5,tzinfo=SH)
+ class Clock(datetime):
+  @classmethod
+  def now(cls,tz=None):return now.astimezone(tz)
+ monkeypatch.setattr('app.engine.datetime',Clock)
+ r=night_five_parent(at,states={'biacore:SA18215201_Biacore':'failed'},include_new=True)
+ write_machine_report(tmp_path,r,'flex2','T281240040C_Nova',content='')
+ write_machine_report(tmp_path,r,'vicell','C4V61257XH_ViCell')
+ write_machine_report(tmp_path,r,'biacore:CZC1079M4B_Biacore','CZC1079M4B_Biacore')
+ write_machine_report(tmp_path,r,'spectramax:WIN-PT98HKGBH9T_SpectraMax190','WIN-PT98HKGBH9T_SpectraMax190',content='')
+ Reader(config()).instrument_evidence(r,tmp_path)
+ class Source:
+  async def read(self,t,*args):return ([r],[]) if t.key=='ingest-night' else ([],[])
+ parents=[Task(key='ingest-night',name='night',kind='backup',project='cmc-instrument-ingest',adapter='systemd',visible=False)]
+ new_tasks=[night_only_task(k,d) for k,d,_ in NIGHT_ONLY_DEVICES]
+ s=await Engine(config(),[*parents,device('flex2'),device('vicell'),*new_tasks],MemoryStore(),Source()).collect()
+ by_key={o.task.key:o for o in s.tasks}
+ assert by_key['ingest-biacore-czc'].state=='success' and by_key['ingest-biacore-czc'].label=='文件归档完成，SHA256校验通过'
+ assert by_key['ingest-spectramax'].state=='success' and by_key['ingest-spectramax'].label=='检查完成，无需新增归档'
+ assert by_key['ingest-biacore-sa18'].state=='failed' and by_key['ingest-biacore-sa18'].label=='文件归档失败'
+ assert by_key['ingest-nova'].state=='success' and by_key['ingest-vicell'].state=='success'
+
+
+def test_post_effective_missing_marker_fails_closed():
+ at=datetime(2026,12,22,2,0,tzinfo=SH)
+ r=night_five_parent(at,include_new=False)
+ task=night_only_task('ingest-spectramax','spectramax:WIN-PT98HKGBH9T_SpectraMax190')
+ runs=device_runs(task,[r])
+ assert len(runs)==1 and assess(task,runs,at+timedelta(minutes=5)).state=='unknown'
