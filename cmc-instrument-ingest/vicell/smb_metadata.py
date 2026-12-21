@@ -107,11 +107,12 @@ class MetadataCollector:
     """
 
     def __init__(self, machine_name: str, out_dir: Path, src_root: Path,
-                 enabled: bool = True):
+                 enabled: bool = True, log: Optional[logging.Logger] = None):
         self.machine_name = machine_name
         self.out_dir = Path(out_dir)
         self.src_root = Path(src_root)
         self.enabled = enabled
+        self._log = log or logger
         self.rows: List[List[Any]] = []
         self.stats = {"total": 0, "full": 0, "stat_only": 0, "failed": 0}
         # 原因 -> (次数, 首个样例)
@@ -185,17 +186,17 @@ class MetadataCollector:
         """运行结束时汇总。逐文件告警会刷屏，所以按原因聚合后一次性报。"""
         if not self.enabled:
             return
-        logger.info(self.summary_line())
+        self._log.info(self.summary_line())
         for reason, (n, sample) in self._reasons.items():
             # 采集失败不阻断备份，但必须以 WARNING 留痕（设计文档 §5.7）
-            logger.warning(f"Metadata 采集不完整（{n} 个文件）: {reason}；样例: {sample}")
+            self._log.warning(f"Metadata 采集不完整（{n} 个文件）: {reason}；样例: {sample}")
 
     def flush(self, dry_run: bool = False, run_tag: Optional[str] = None) -> Optional[Path]:
         """写出 Metadata CSV。写失败只告警，不影响归档结果。"""
         if not self.enabled or not self.rows:
             return None
         if dry_run:
-            logger.info(f"[dry-run] 跳过 Metadata 写入（本次将有 {len(self.rows)} 行）")
+            self._log.info(f"[dry-run] 跳过 Metadata 写入（本次将有 {len(self.rows)} 行）")
             return None
 
         tag = run_tag or dt.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -207,10 +208,10 @@ class MetadataCollector:
                 w = csv.writer(f)
                 w.writerow(CSV_HEADER)
                 w.writerows(self.rows)
-            logger.info(f"Metadata 已写出（{len(self.rows)} 行）: {out}")
+            self._log.info(f"Metadata 已写出（{len(self.rows)} 行）: {out}")
             return out
         except Exception as e:
-            logger.warning(f"Metadata 写入失败（不影响归档）: {e}")
+            self._log.warning(f"Metadata 写入失败（不影响归档）: {e}")
             return None
 
 

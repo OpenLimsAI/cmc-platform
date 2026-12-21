@@ -114,6 +114,7 @@ class AlertSink:
         per_type_external_cap: int = 5,
         cmd_timeout: float = 10.0,
         external_budget_sec: float = 60.0,
+        log: Optional[logging.Logger] = None,
     ):
         self.machine_name = machine_name
         self.run_tag = run_tag
@@ -122,6 +123,7 @@ class AlertSink:
         self.local_dir = Path(local_dir) if local_dir else None
         self.alert_cmd = (alert_cmd or "").strip()
         self.enabled = enabled
+        self._log = log or logger
 
         # 限流参数（解决 A-4：告警绝不拖慢备份）
         self.max_external = max_external
@@ -176,9 +178,9 @@ class AlertSink:
             # 解决 A-3：命令跑了但失败，原来完全静默
             if r.returncode != 0:
                 tail = (r.stderr or b"")[-200:].decode("utf-8", "replace").strip()
-                logger.warning(f"告警命令返回非零({r.returncode})，告警可能未送达: {tail}")
+                self._log.warning(f"告警命令返回非零({r.returncode})，告警可能未送达: {tail}")
         except Exception as e:
-            logger.warning(f"告警命令执行失败: {e}")
+            self._log.warning(f"告警命令执行失败: {e}")
         finally:
             self._external_sent += 1
             self._external_spent += time.time() - t0
@@ -216,12 +218,12 @@ class AlertSink:
                     ok = True
             if not ok:
                 self._write_failed += 1
-                logger.warning(f"告警落盘失败（不影响备份）: {etype} {message[:80]}")
+                self._log.warning(f"告警落盘失败（不影响备份）: {etype} {message[:80]}")
 
             self._dispatch(event)
         except Exception as e:
             # 告警自身出错绝不能影响备份
-            logger.warning(f"告警处理异常（已忽略，不影响备份）: {e}")
+            self._log.warning(f"告警处理异常（已忽略，不影响备份）: {e}")
 
     def close(self) -> Dict[str, int]:
         """运行结束：补发汇总、返回计数。"""
@@ -232,7 +234,7 @@ class AlertSink:
                 total = sum(self.counts.values())
                 msg = (f"本次运行共 {total} 条告警，其中 {self._suppressed} 条因限流未外呼；"
                        f"完整记录见 Alerts/{self.machine_name}/{self._filename()}")
-                logger.warning(msg)
+                self._log.warning(msg)
                 # 汇总本身也要受总预算约束，故直接调用而不经 emit
                 if self._external_spent < self.external_budget_sec:
                     try:
@@ -242,7 +244,7 @@ class AlertSink:
                     except Exception:
                         pass
             if self._write_failed:
-                logger.warning(f"共有 {self._write_failed} 条告警落盘失败")
+                self._log.warning(f"共有 {self._write_failed} 条告警落盘失败")
         except Exception:
             pass
         return dict(self.counts)

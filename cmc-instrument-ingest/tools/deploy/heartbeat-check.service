@@ -19,13 +19,16 @@ EnvironmentFile=-/etc/instrument-ingest/vicell-ingest.env
 # FLEX2 自 flex2_ingest v1.3.0（2026-08-05）起才写心跳，在那之前它一直是监控盲区。
 ExecStart=/usr/bin/python3 /opt/cmc-instrument-ingest/tools/heartbeat_check.py \
     --expect C4V61257XH_ViCell \
-    --expect T281240040C_Nova
+    --expect T281240040C_Nova \
+    --expect CZC1079M4B_Biacore \
+    --expect SA18215201_Biacore \
+    --expect WIN-PT98HKGBH9T_SpectraMax190
 TimeoutStartSec=300
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/vicell-ingest /var/lib/flex2-ingest /mnt/ttlab-backups
+ReadWritePaths=/var/lib/vicell-ingest /var/lib/flex2-ingest /var/lib/biacore-ingest /var/lib/spectramax-ingest /mnt/ttlab-backups
 # 巡检发现异常时退出码为 1。这里不让 systemd 判为 failed——
 # 告警已由脚本自己发出，服务反复 failed 反而会掩盖真正的启动问题。
 SuccessExitStatus=0 1

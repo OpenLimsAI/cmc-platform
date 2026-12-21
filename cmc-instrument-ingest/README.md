@@ -7,15 +7,17 @@
 
 | 仪器 | 目录 | 源 | 状态 |
 |---|---|---|---|
-| Nova Biomedical BioProfile **FLEX2**（生化分析仪，Analyzer ID `T281240040C`） | `flex2/` | `//10.0.13.66/Export`（SMB 3.0） | ✅ 已上线 |
-| Beckman **Vi-CELL XR**（细胞计数仪，工作站 `C4V61257XH`） | `vicell/` | `//10.0.13.36/Vi-Cell$`（**SMB 2.1**，Win7） | 🟡 待首跑 |
+| Nova Biomedical BioProfile **FLEX2**（生化分析仪，Analyzer ID `T281240040C`） | `flex2/` | `//10.0.13.66/Export`（SMB 3.0） | ✅ 已上线（v1.5.0） |
+| Beckman **Vi-CELL XR**（细胞计数仪，工作站 `C4V61257XH`） | `vicell/` | `//10.0.13.36/Vi-Cell$`（**SMB 2.1**，Win7） | ✅ 已上线（v1.7.0） |
+| Cytiva **Biacore**（两台：`CZC1079M4B` / `SA18215201`） | `biacore/` | `//10.0.13.24` 与 `//10.0.13.47` 的 `BIAUsers$` + `Biacoreresults$`（**SMB 2.1**，Win7） | 🟡 代码与勘察就绪（v1.0.0），待部署首跑与切换 |
+| Molecular Devices **SpectraMax 190**（酶标仪，`WIN-PT98HKGBH9T`） | `spectramax/` | `//10.0.13.26/TT$`（**SMB 2.1**，Win7） | 🟡 代码与勘察就绪（v1.0.0），待部署首跑 |
 | Bioengineering **RALF** 发酵工作站（**数据库型源**，多台） | `ralf/` | MySQL 4.1 `10.0.13.58:3306` 等，`mysqldump` 导出 | 🌱 勘察/设计中（脚本待联网实测） |
 
 > ⚠️ **ralf 是本库第一个「数据库型」源**：用 `mysqldump` 导出整库，而非复制文件；
 > 与文件型仪器的规范差异（不挂 CIFS、走只读 DB 账号、自己的周/月定时器）见 `docs/source-survey-ralf.md` §3。
 >
 > ⚠️ 动手前先读 [`CLAUDE.md`](./CLAUDE.md)（铁律）和对应的数据源实测记录：
-> [`docs/source-survey-flex2.md`](./docs/source-survey-flex2.md) / [`docs/source-survey-vicell.md`](./docs/source-survey-vicell.md) / [`docs/source-survey-ralf.md`](./docs/source-survey-ralf.md)。
+> [`docs/source-survey-flex2.md`](./docs/source-survey-flex2.md) / [`docs/source-survey-vicell.md`](./docs/source-survey-vicell.md) / [`docs/source-survey-biacore.md`](./docs/source-survey-biacore.md) / [`docs/source-survey-spectramax.md`](./docs/source-survey-spectramax.md) / [`docs/source-survey-ralf.md`](./docs/source-survey-ralf.md)。
 
 ---
 
@@ -113,9 +115,12 @@ flex2/flex2_ingest.py                        # c. 日常增量（systemd timer �
 | | |
 |---|---|
 | 连通性 | ✅ 全部验证完毕 |
-| Stage 1 `flex2/flex2_ingest.py` | ✅ v1.2.0（校验放宽：多行宽只告警不拒收） |
-| 部署（挂载 / systemd） | ✅ 已上线（Linux `/opt`；所有仪器共用两个 timer：`02:00` 全量 / `11:45`+`16:00` 不含图片；历史 backfill 已归档） |
-| Stage 2 ETL | ⬜ 未开始，迁往独立 repo `rd-nova-etl`（不在本项目） |
+| Stage 1 `flex2/flex2_ingest.py` | ✅ v1.5.0（已上线） |
+| Stage 1 `vicell/vicell_ingest.py` | ✅ v1.7.0（已上线） |
+| Stage 1 `biacore/biacore_ingest.py` | 🟡 v1.0.0（本地代码与勘察完成，待 Linux 部署与老计划任务切换，见 `docs/SETUP-biacore.md`） |
+| Stage 1 `spectramax/spectramax_ingest.py` | 🟡 v1.0.0（本地代码与勘察完成，共用 `tools/tree_ingest.py`，待 Linux 部署首跑，见 `docs/SETUP-spectramax.md`） |
+| 部署（挂载 / systemd） | ✅ 已上线（Linux `/opt`；统一夜班 `02:00` + 白天班 `11:45`/`16:00`） |
+| Stage 2 ETL | ✅ `rd-nova-etl` / `rd-vicell-etl` 均已独立建仓（不在本项目） |
 
 ---
 
