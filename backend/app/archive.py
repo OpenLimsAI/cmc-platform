@@ -2,24 +2,35 @@
 import csv
 import io
 import re
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
 from pathlib import Path
 from .domain import Run,SH,UTC
 
-MACHINES={'flex2':'T281240040C_Nova','vicell':'C4V61257XH_ViCell'}
+MACHINES={
+    'flex2':'T281240040C_Nova',
+    'vicell':'C4V61257XH_ViCell',
+    'biacore:CZC1079M4B_Biacore':'CZC1079M4B_Biacore',
+    'biacore:SA18215201_Biacore':'SA18215201_Biacore',
+    'spectramax:WIN-PT98HKGBH9T_SpectraMax190':'WIN-PT98HKGBH9T_SpectraMax190',
+}
+MODE_DEVICES={
+    'day':('flex2','vicell'),
+    'night':('flex2','vicell','biacore:CZC1079M4B_Biacore','biacore:SA18215201_Biacore','spectramax:WIN-PT98HKGBH9T_SpectraMax190'),
+}
 PARENTS={'ingest-day':'day','ingest-night':'night'}
+DEVICE_PARENTS={device:tuple(k for k,m in PARENTS.items() if device in MODE_DEVICES[m]) for device in MACHINES}
 HASH=re.compile(r'[a-fA-F0-9]{64}')
 
 
 def lifecycle(entries,mode,parent):
     children=[]
-    for device in MACHINES:
+    for device in MODE_DEVICES[mode]:
         begin=[];end=[]
         for e in entries:
             message=str(e.get('MESSAGE',''))
             stamp=datetime.fromtimestamp(int(e['__REALTIME_TIMESTAMP'])/1e6,UTC)
             if message==f'>>> [{mode}] 开始采集 {device}':begin.append(stamp)
-            match=re.fullmatch(rf'<<< \[{mode}\] {device} (完成|失败，退出码 [1-9]\d*)',message)
+            match=re.fullmatch(rf'<<< \[{mode}\] {re.escape(device)} (完成|失败，退出码 [1-9]\d*)',message)
             if match:end.append((stamp,'success' if match[1]=='完成' else 'failed'))
         child={'name':device,'status':'unknown','archive_mode':mode,'evidence':[]}
         if (len(begin)==len(end)==1 and parent.start-timedelta(seconds=2)<=begin[0]<=end[0][0]
@@ -86,16 +97,29 @@ def instrument_evidence(run,make_evidence,root,cache):
     if any(c['status']=='failed' for c in run.children):run.status='failed'
 
 
+def _before_effective(task,parent):
+    if not task.slot_effective_dates:return False
+    local=parent.start.astimezone(SH)
+    slot='02:00' if PARENTS.get(parent.task_key)=='night' else local.strftime('%H:%M')
+    eff=task.slot_effective_dates.get(slot)
+    return bool(eff and local.date()<eff)
+
+
 def device_runs(task,parents):
     result=[]
+    allowed=DEVICE_PARENTS[task.archive_device]
     for parent in parents:
+        if parent.task_key not in allowed:continue
         mode=PARENTS[parent.task_key]
         if parent.source_kind=='schedule':
+            if _before_effective(task,parent):continue
             result.append(parent.model_copy(update={'id':f'{task.key}:schedule:{parent.start.isoformat()}',
                 'task_key':task.key,'archive_mode':mode,'parent_run_id':parent.id}))
             continue
         child=next((c for c in parent.children if c['name']==task.archive_device),None)
         if child is None:continue
+        if _before_effective(task,parent) and not (child.get('start') and child.get('finish')):
+            continue
         start=datetime.fromisoformat(child['start']) if child.get('start') else parent.start
         finish=datetime.fromisoformat(child['finish']) if child.get('finish') else parent.finish
         # Schedule identity is the parent start; actual device duration is independent.

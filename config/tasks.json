@@ -178,6 +178,72 @@
     ]
   },
   {
+    "key": "ingest-biacore-czc",
+    "name": "Biacore CZC1079M4B 文件归档",
+    "kind": "backup",
+    "project": "cmc-instrument-ingest",
+    "times": [
+      "02:00"
+    ],
+    "slot_effective_dates": {
+      "02:00": "2026-12-22"
+    },
+    "adapter": "archive_device",
+    "archive_device": "biacore:CZC1079M4B_Biacore",
+    "timeout_minutes": 240,
+    "slot_timeouts": {
+      "02:00": 240
+    },
+    "notes": [
+      "只评价本设备当次文件归档和SHA256；不要求数据库恢复验证",
+      "10.0.13.24 每日02:00夜班只读归档 BIA Users 与 Biacore results（已替代原工作站计划任务）"
+    ]
+  },
+  {
+    "key": "ingest-biacore-sa18",
+    "name": "Biacore SA18215201 文件归档",
+    "kind": "backup",
+    "project": "cmc-instrument-ingest",
+    "times": [
+      "02:00"
+    ],
+    "slot_effective_dates": {
+      "02:00": "2026-12-22"
+    },
+    "adapter": "archive_device",
+    "archive_device": "biacore:SA18215201_Biacore",
+    "timeout_minutes": 240,
+    "slot_timeouts": {
+      "02:00": 240
+    },
+    "notes": [
+      "只评价本设备当次文件归档和SHA256；不要求数据库恢复验证",
+      "10.0.13.47 每日02:00夜班只读归档 BIA Users 与 Biacore results"
+    ]
+  },
+  {
+    "key": "ingest-spectramax",
+    "name": "SpectraMax 190 文件归档",
+    "kind": "backup",
+    "project": "cmc-instrument-ingest",
+    "times": [
+      "02:00"
+    ],
+    "slot_effective_dates": {
+      "02:00": "2026-12-22"
+    },
+    "adapter": "archive_device",
+    "archive_device": "spectramax:WIN-PT98HKGBH9T_SpectraMax190",
+    "timeout_minutes": 240,
+    "slot_timeouts": {
+      "02:00": 240
+    },
+    "notes": [
+      "只评价本设备当次文件归档和SHA256；不要求数据库恢复验证",
+      "10.0.13.26 (WIN-PT98HKGBH9T) 每日02:00夜班只读归档 E:\\TT 目录"
+    ]
+  },
+  {
     "key": "ingest-day",
     "name": "仪器文件归档 · 日班",
     "kind": "backup",
@@ -215,7 +281,7 @@
     "unit": "instrument-ingest-night.service",
     "timer": "instrument-ingest-night.timer",
     "notes": [
-      "两设备；校验只证明已有清单范围"
+      "五设备（FLEX2 + 两台 Biacore + SpectraMax 190 + Vi-CELL）；校验只证明已有清单范围"
     ],
     "visible": false
   },
@@ -254,7 +320,7 @@
     "unit": "heartbeat-check.service",
     "timer": "heartbeat-check.timer",
     "notes": [
-      "只检查两设备最新心跳，不代表全部任务成功"
+      "只检查五设备最新心跳，不代表全部任务成功"
     ]
   },
   {
@@ -278,15 +344,15 @@
   },
   {
     "key": "biacore",
-    "name": "Biacore 外部备份",
+    "name": "Biacore 旧外部备份（已转统一归档）",
     "kind": "backup",
     "project": "external",
     "times": [],
     "adapter": "unconnected",
-    "enabled": null,
+    "enabled": false,
     "notes": [
-      "用户说明：各设备工作站自动备份到NAS；后续拟纳入cmc-instrument-ingest统一管理",
-      "具体工作站计划、备份范围及恢复记录尚未核实，集中接管未实施"
+      "2026-12-21 已纳入 cmc-instrument-ingest 统一只读夜班归档（见主区 Biacore CZC1079M4B / SA18215201 文件归档）",
+      "原 10.0.13.24 工作站计划任务 Daily_Backup 已停用；保留本条仅作历史登记，避免重复计数"
     ]
   },
   {
@@ -327,14 +393,15 @@
   },
   {
     "key": "biacore-history",
-    "name": "Biacore 历史目录",
+    "name": "Biacore 历史目录（已转统一归档）",
     "kind": "backup",
     "project": "external",
     "times": [],
     "adapter": "unconnected",
-    "enabled": null,
+    "enabled": false,
     "notes": [
-      "源主机调度及恢复范围尚未核实"
+      "2026-12-21 已由 cmc-instrument-ingest 统一接管 SA18215201_Biacore（见主区 Biacore SA18215201 文件归档）",
+      "保留本条仅作历史登记，避免重复计数"
     ]
   },
   {

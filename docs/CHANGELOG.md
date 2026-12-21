@@ -1,5 +1,15 @@
 # 变更记录
 
+## 2026-12-21 — 新增 Biacore 两台与 SpectraMax 190 文件归档卡片（D20）
+
+来源：两台 Biacore（`10.0.13.24` `CZC1079M4B_Biacore`、`10.0.13.47` `SA18215201_Biacore`）与酶标仪 SpectraMax 190（`10.0.13.26` `WIN-PT98HKGBH9T_SpectraMax190`）已统一纳入 `cmc-instrument-ingest` 夜班（`02:00`）只读归档与 5 台心跳巡检，原 `10.0.13.24` 工作站计划任务已停用；用户要求在“数据中台运维”新增对应 3 张设备归档卡片并部署上线。
+
+改动：
+- `config/tasks.json`：新增 `ingest-biacore-czc`、`ingest-biacore-sa18`、`ingest-spectramax` 三张 `archive_device` 主区卡片（每日 `02:00`，`slot_effective_dates: {"02:00": "2026-12-22"}`）；将原外部项 `biacore`、`biacore-history` 设为 `enabled: false` 移入已停用区域保留历史登记（避免与主区重复计数，主区在用 10→13、外部缺口 5→3、已停用 1→3）；同步更新 `ingest-night` 与 `heartbeat-check` 说明。
+- `backend/app/{domain,archive,engine,sources}.py` 与 `scripts/journal_bridge.py`：扩展白名单至 5 台已登记设备；按班次（`day`/`night`）拆分期望子设备与父批次关联，使仅夜班设备不继承日班漏跑/缺口；在 `device_runs` 中按 `slot_effective_dates` 过滤上线前无本设备标记的旧夜班记录，上线后缺标记仍严格 fail-closed。
+- `frontend/src/{types,main,demo}.ts`：扩展 `ArchiveDevice` 类型、旧日/夜链接跳转按钮及模拟预览清单。
+- 回归测试：`backend/tests/{test_archive,test_journal_bridge}.py` 新增夜班 5 设备隔离、上线前不误报、上线后缺标记 fail-closed 及受限日志白名单测试。
+
 ## 2026-11-05 — Nova/Vi-CELL补齐凌晨02:20 ETL
 
 最终结果（10:44）：两个Linux timer已安装并核实02:20/12:05/16:20，随机延迟0、Persistent=yes、active，与仓库文件逐字节一致；下一次11-05 12:05，新增凌晨首次11-06 02:20。临时条件/marker已清理，源ETL的启动/结束时间及PID保持11-04 16:20原值。API/collector/evidence正常；10:44:12真实快照采用v4，Vi-CELL绿色、Nova保留历史风险黄色，两项采集ok且无gap。Hub overview 200返回三次计划及生效日期（服务器内短时探针，不代表真实用户浏览器登录验收）；只读核对新观测中的既往02:20漏跑记录为0。无业务数据、数据库结构、权限、前端构建或归档计划变化，未主动执行源任务。首次自然凌晨运行尚待验收。

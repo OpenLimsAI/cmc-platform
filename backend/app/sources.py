@@ -27,7 +27,7 @@ def journal_summary(messages):
     for message in messages:
         if re.match(r'^[a-z0-9-]+\.service: (Deactivated successfully|Failed with result|Main process exited)',message) or message.startswith(('Finished ','Failed to start ','Starting ')):
             safe.append(message)
-        marker=re.search(r'(>>>|<<<) \[(day|night)\] (?:开始采集 )?(flex2|vicell)(?: 完成| 失败，退出码 \d+)?',message)
+        marker=re.search(r'(>>>|<<<) \[(day|night)\] (?:开始采集 )?(flex2|vicell|biacore:CZC1079M4B_Biacore|biacore:SA18215201_Biacore|spectramax:WIN-PT98HKGBH9T_SpectraMax190)(?: 完成| 失败，退出码 \d+)?',message)
         if marker:safe.append(marker[0])
     return '\n'.join(safe[-100:])
 

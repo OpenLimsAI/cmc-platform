@@ -6,6 +6,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 UTC = timezone.utc
 SH = ZoneInfo('Asia/Shanghai')
 Kind = Literal['etl', 'backup', 'monitor', 'sync']
+ArchiveDevice = Literal[
+    'vicell',
+    'flex2',
+    'biacore:CZC1079M4B_Biacore',
+    'biacore:SA18215201_Biacore',
+    'spectramax:WIN-PT98HKGBH9T_SpectraMax190',
+]
 
 class Task(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -25,7 +32,7 @@ class Task(BaseModel):
     timer: str | None = None
     adapter: Literal['systemd', 'lucullus', 'rd_lims', 'training', 'unconnected', 'archive_device']
     visible: bool = True
-    archive_device: Literal['vicell','flex2'] | None = None
+    archive_device: ArchiveDevice | None = None
     slot_timeouts: dict[str,int] = {}
     db_source: Literal['rd', 'gmp'] | None = None
     ledger: Literal['meta', 'vicell', 'nova'] | None = None
@@ -119,8 +126,8 @@ class Snapshot(BaseModel):
     trigger: str
     tasks: list[Observation]
     mode: str = 'production'
-    inventory_version: str = '2026-10-12'
-    rule_version: str = 'v4-schedule-effective-dates'
+    inventory_version: str = '2026-12-21'
+    rule_version: str = 'v5-biacore-spectramax-archive'
     gaps: list[str] = []
 
 class Event(BaseModel):
