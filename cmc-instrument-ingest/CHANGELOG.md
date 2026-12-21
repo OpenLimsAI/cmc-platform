@@ -1,3 +1,31 @@
+## biacore_ingest.py v1.0.0 + spectramax_ingest.py v1.0.0 + tree_ingest.py v1.0.0 (2026-12-21) 🧬 接入两台 Biacore 与一台 SpectraMax 190 酶标仪（Win7 / SMB 2.1）
+
+**背景**：
+1. 两台 **Biacore**（`10.0.13.24` / `CZC1079M4B`、`10.0.13.47` / `SA18215201`）原由 Win7 计划任务 + `robocopy` 推向 NAS（账号 `TTLAB\backupuser`）。2026-12-21 实测发现：第一台仅备了 `D:\BIA Users`（807 文件 / 1.54 GB）而漏备 `D:\Biacore results`（1,688 文件 / 2.46 GB）；第二台 NAS 目录自 2026-03-16 建出后一直为空（静默断流 9 个月）。
+2. 新增一台 **SpectraMax 190** 酶标仪（`10.0.13.26` / `WIN-PT98HKGBH9T`），目标目录 `E:\TT`（661 文件 / 425 MB，`.sdax` + `.pdf`，全中文业务子目录）。
+
+### 新增与改动
+
+- **抽离通用目录树引擎 `tools/tree_ingest.py`（v1.0.0）**，并新增两个轻量仪器入口与配置样例：
+  - `biacore/biacore_ingest.py`（v1.0.0）+ `biacore/biacore-ingest.env.example`
+  - `spectramax/spectramax_ingest.py`（v1.0.0）+ `spectramax/spectramax-ingest.env.example`
+  - 仅依赖 Python 标准库，配置化支持多台/多只读源目录（`<PREFIX>_SOURCES`），按源目录原名落盘至 `Daily/<机器名>/<源目录名>/`（不触碰 `CZC1079M4B_Biacore` 根目录历史旧文件夹；后续加目录零代码改动）。
+  - 完整落实项目安全与完整性规范：每源挂载点只读自验、流式分块读写（适配 35 MB+ 大文件）、固定短临时文件名（防 Biacore 实测 213 字节超长文件名触发 `ENAMETOOLONG`）、`rename` 后设源 `mtime` 并回读确认、双向 SHA-256 校验（不一致删坏副本不记账 + CRITICAL）、append-only 守卫（内容变化或 state 丢失另存安全截断 `.rev` 快照，绝不覆盖原件）、源端删除检测（只告警不删底本）、分段存盘、坏文件连续阈值跳过、SIGTERM 心跳、`user.cifs.creationtime` 原始创建时间采集与结构化告警。
+- **共用模块向后兼容增强**：`vicell/alerting.py` 与 `vicell/smb_metadata.py` 增加可选 `log=` 参数（默认沿用原 logger，对 Vi-CELL 零行为变更），使 Biacore / SpectraMax 告警与元数据日志落入各自日志文件。
+- **统一夜班调度与心跳巡检**：
+  - `tools/run-ingest.sh`：仅在 `night`（`02:00`）模式增加 `biacore` 与 `spectramax`，通过通用 `run_env_group` 遍历 `/etc/instrument-ingest/{biacore,spectramax}-*.env` 逐台隔离执行（顺序 `flex2 → biacore → spectramax → vicell`；白天班不跑 Win7 新增仪器，避开白天占用与 SMB2 信用耗尽风险）。
+  - `tools/deploy/instrument-ingest-night.service`：`ReadWritePaths` 补充 `/var/lib/biacore-ingest /var/lib/spectramax-ingest`。
+  - `tools/deploy/heartbeat-check.service`：追加 `--expect CZC1079M4B_Biacore`、`--expect SA18215201_Biacore`、`--expect WIN-PT98HKGBH9T_SpectraMax190`，`ReadWritePaths` 同步补充两处本地目录。
+- **文档与测试**：新增 `docs/source-survey-biacore.md`、`docs/SETUP-biacore.md`、`docs/source-survey-spectramax.md`、`docs/SETUP-spectramax.md`、`tests/local_cifs_biacore_suite.sh`；同步更新 `docs/INGEST-STANDARD.md`、`README.md`、`CLAUDE.md`。
+
+### 状态与验证
+
+- **代码与文档**：本地已完成。
+- **本地真 CIFS 回归测试**：全部通过（`tests/local_cifs_biacore_suite.sh` 覆盖 `tree_ingest.py` + Biacore + SpectraMax 190 **16/16 通过**；`tests/local_cifs_suite.sh` 覆盖 Vi-CELL **12/12 通过**，零回归）。
+- **待执行**：Git 提交推送、Linux 部署与 5 个只读共享正式挂载、三台首跑验证（并在真实 NAS 复核 `mtime` 保留）、停用两台 Biacore 的 Win7 老计划任务。
+
+---
+
 ## 2026-11-05 — 下游凌晨ETL计划补齐
 
 用户确认Nova/Vi-CELL每次归档计划启动后20分钟执行ETL，增加02:20（首次2026-11-06），保留12:05/16:20。同步运行时刻表和项目说明；本归档项目程序、timer及Linux部署不变。ETL timer、监控生效日期与验收记录分别由对应仓库和cmc-platform-monitor维护。

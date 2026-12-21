@@ -332,9 +332,9 @@ Local_SHA256, NAS_SHA256, match_status
 
 | 时刻 | 单元 | 跑什么 |
 |---|---|---|
-| `02:00` | `instrument-ingest-night.timer` | **全量**：所有设备当天新增的一切，含 Vi-CELL 图片、FLEX2 的 Database 备份 |
-| `11:45` | `instrument-ingest-day.timer` | 所有设备，**不含图片** |
-| `16:00` | 同上 | 所有设备，**不含图片** |
+| `02:00` | `instrument-ingest-night.timer` | **全量**：FLEX2（含 Database）+ Biacore（两台）+ SpectraMax 190 + Vi-CELL（含图片） |
+| `11:45` | `instrument-ingest-day.timer` | FLEX2 + Vi-CELL（**不含图片、不含 Biacore/SpectraMax**） |
+| `16:00` | 同上 | FLEX2 + Vi-CELL（**不含图片、不含 Biacore/SpectraMax**） |
 | `09:00` | `heartbeat-check.timer` | 心跳巡检（不采集，只检查昨夜跑没跑、成没成功）|
 
 两个采集单元都调 `tools/run-ingest.sh <day|night>`，它逐台调用各设备的采集脚本。
@@ -515,3 +515,8 @@ timer 被禁用、服务启动失败、机器重装后忘了恢复、凭据过�
    用 `systemctl show <unit> -p <Key> --value` 核实解析结果，别只看文件内容。
 8. **操作员的命名习惯没法用程序修**（下划线/横杠混用、批号拼进样品名），
    这属于 SOP 问题，写进待办交给人，别在归档层做"智能"清洗。
+9. **加域的 Win7 工作站用本机账号挂载必须显式写 `domain=<本机主机名>`。**
+   实测 `CZC1079M4B`（`TTLAB` 域）不传 `-W` / `domain=` 时直接 `NT_STATUS_IO_TIMEOUT`，
+   显式指定本机名立刻秒通（2026-12-21 Biacore 勘察实测）。
+10. **超长文件名不得拼原名做临时文件。** Biacore 实测单文件名最长已达 213 字节（逼近 Linux 255 字节上限），
+    临时文件应使用固定短名（如 `.__biacore.<pid>.<seq>.tmp`），`.rev` 快照超长须截断并加短哈希。

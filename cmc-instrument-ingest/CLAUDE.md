@@ -8,8 +8,8 @@
 > |---|---|
 > | **通用规范**：新增设备怎么接、命名/目录约定、账号体系、采集策略分类、校验与时间戳规则、接入清单 | **`docs/INGEST-STANDARD.md`** ← 与仪器无关的原则都在这 |
 > | 项目铁律 + 当前状态 + 待办 | 本文件 |
-> | 某台仪器的数据源实测事实 | `docs/source-survey-flex2.md` / `-vicell.md` |
-> | 某台仪器的部署步骤 | `docs/SETUP.md`（FLEX2） / `docs/SETUP-vicell.md` |
+> | 某台仪器的数据源实测事实 | `docs/source-survey-flex2.md` / `-vicell.md` / `-biacore.md` / `-spectramax.md` / `-ralf.md` |
+> | 某台仪器的部署步骤 | `docs/SETUP.md`（FLEX2） / `docs/SETUP-vicell.md` / `docs/SETUP-biacore.md` / `docs/SETUP-spectramax.md` |
 >
 > 下面的铁律里，**2 / 5 / 6 / 7 / 8 是通用的**（已收进 `INGEST-STANDARD.md` §1，两处须保持一致）；
 > **1 / 3 / 4 是 FLEX2 专属**。新增设备时不要照抄 1/3/4。
@@ -21,7 +21,7 @@
 `cmc-instrument-ingest` —— **小仪器原始数据的备份归档中心**（定位于 2026-07-15 确认）。
 
 **本项目只做一件事：Stage 1 —— 从仪器侧只读拉取数据、SHA256 校验、归档到 NAS。不解析业务字段、不入库。**
-已接入两台仪器：**FLEX2**（`flex2/`）与 **Vi-CELL XR**（`vicell/`）；Biacore 待收编。
+已接入四类文件型仪器：**FLEX2**（`flex2/`）、**Vi-CELL XR**（`vicell/`）、**Biacore**（`biacore/`，两台）、**SpectraMax 190**（`spectramax/`，与 Biacore 共用 `tools/tree_ingest.py` 通用目录树引擎）；以及数据库型源 **RALF**（`ralf/`，勘察设计中）。
 每台一个平级目录，**不做提前抽象**——第三台来了再加。
 与仪器无关的通用规范（命名 / 账号 / 采集策略分类 / 校验 / 时间戳 / 告警心跳 / 接入清单）
 统一放 **`docs/INGEST-STANDARD.md`**，新增仪器照它办，别现想。
@@ -151,8 +151,10 @@ cmc_rd → cmc_analytics
 |---|---|
 | 连通性 | ✅ 全部验证完毕 |
 | **运行时刻表** | **`02:00` 全量（含图片）/ `11:45` + `16:00` 不含图片 / `09:00` 心跳巡检。所有仪器共用两个采集单元，权威表在 `docs/INGEST-STANDARD.md` §9.1，改时刻先改那里** |
-| Stage 1 `flex2/flex2_ingest.py` | ✅ v1.2.0，**已上线**（由 `tools/run-ingest.sh` 统一调用，固定带 `--per-event`） |
-| Stage 1 `vicell/vicell_ingest.py` | ✅ **v1.4.1 已上线**（由 `tools/run-ingest.sh` 统一调用，白天加 `--no-images`）。含 metadata 采集 / 结构化告警 / 心跳。回补已完成：2000 图片目录 + 18.9k txt + 36.8k xls + 4 个历史目录 + 配置审计文件，**187606 行 SHA-256 全 MATCH** |
+| Stage 1 `flex2/flex2_ingest.py` | ✅ v1.5.0，**已上线**（由 `tools/run-ingest.sh` 统一调用，固定带 `--per-event`） |
+| Stage 1 `vicell/vicell_ingest.py` | ✅ **v1.7.0 已上线**（由 `tools/run-ingest.sh` 统一调用，白天加 `--no-images`）。含 metadata 采集 / 结构化告警 / 心跳 / 分段存盘 / SIGTERM 心跳。回补已完成：**187606 行 SHA-256 全 MATCH** |
+| Stage 1 `biacore/biacore_ingest.py` | 🟡 **v1.0.0 代码与勘察就绪**（两台：`CZC1079M4B_Biacore`、`SA18215201_Biacore`，仅排 `02:00` 夜班；待 Linux 挂载、首跑核对与停用 Win7 老计划任务，见 `docs/SETUP-biacore.md`） |
+| Stage 1 `spectramax/spectramax_ingest.py` | 🟡 **v1.0.0 代码与勘察就绪**（`WIN-PT98HKGBH9T_SpectraMax190`，`E:\TT`，仅排 `02:00` 夜班；待 Linux 挂载与首跑，见 `docs/SETUP-spectramax.md`） |
 | 监控（MD-004/005） | 🟡 告警与心跳**已上线**，但 **`ALERT_CMD` 外呼端点未配置 ⇒ 告警只落盘、没有人会被通知**。MD-004 停在 Phase 1 |
 | 数据完整性审计 | ✅ 已完成，见 `docs/AUDIT-2026-08-03-data-integrity.md`（15 项发现，MD-001/004/005 已整改） |
 | Stage 2 ETL | ✅ **已建成 `~/code/rd-nova-etl`**（本地已跑通全量入库+幂等；Linux 生产库待部署） |
