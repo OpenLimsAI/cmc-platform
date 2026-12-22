@@ -665,3 +665,36 @@ export const fetchTesterTasks = (params: TesterQueryParams) =>
 
 export const fetchTesterMonthly = (params: { tester: string; months?: number; as_of?: string }) =>
   api.get<TesterMonthlyResponse>("/api/v1/lims/tester/monthly", { params }).then((r) => r.data)
+
+// ---------- 精简匿名产品使用遥测（仅白名单枚举，静默失败，不传任何个人或业务明细） ----------
+
+export type UiTelemetryPage =
+  | "overview"
+  | "tester"
+  | "cycle_time"
+  | "overdue"
+  | "workload"
+  | "samples"
+  | "monthly"
+  | "admin"
+
+export type UiTelemetryAction =
+  | "page_view"
+  | "switch_period"
+  | "filter_click"
+  | "view_mode_toggle"
+  | "export_csv"
+  | "load_error"
+
+export type UiTelemetryOutcome = "ok" | "empty" | "error"
+
+export function trackUiEvent(payload: {
+  page: UiTelemetryPage
+  action: UiTelemetryAction
+  outcome?: UiTelemetryOutcome
+  load_ms?: number
+}): void {
+  api.post("/api/v1/lims/telemetry/event", payload).catch(() => {
+    // 匿名遥测失败静默忽略，绝不影响看板交互
+  })
+}

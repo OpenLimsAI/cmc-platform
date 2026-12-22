@@ -1,5 +1,16 @@
 # 变更记录
 
+## 2026-12-22 · 持续迭代基础设施、隐私脱敏遥测与慢件漏计修复
+
+- **缺陷修复**：
+  - 修复 `tester_service.py` 慢件数 `slow_test_n` 在计算前跳过缺工时方法导致漏计的问题（缺工时方法仍不参与工时加权速度，但超过同方法历史 P90 时正常计入慢件）。
+  - 修复 `main.py` 访问日志记录原始 `request.url.path` 导致管理员接口路径中工号泄露的风险，统一改为记录 FastAPI 路由模板（如 `/api/v1/admin/employees/{employee_id}`）及白名单分桶参数。
+- **匿名遥测与透明告知**：
+  - 新增 `backend/app/core/telemetry.py` 与 `POST /api/v1/lims/telemetry/event`，按日轮转写入 `logs/telemetry_YYYYMMDD.jsonl` 并自动清理超 30 天明细（零 PII、不改业务表）；前端仅采集精简匿名事件并在看板底栏公开透明告知说明。
+- **只读周度诊断与迭代治理**：
+  - 新增 `scripts/weekly_diagnostic.py`，只读输出不可变周报归档 `reports/YYYY-Www/`（含 `manifest.json`、`method_snapshot.json`、`diagnostic.json`、`diagnostic.md`），覆盖方法字典漂移、历史修订量、样本代表性（<5 人隐藏）、任务流转、ETL 对账独立健康度、双口径「集中检毕簇」观察项及接口 P50/P95（`n<100` 标仅供观察）。
+  - 新增 [iteration_governance.md](iteration_governance.md)（含生产源库批量线索只读摸底结论与防过度迭代红线）及 [change_impact_log.md](change_impact_log.md) 改动效果台账。
+
 ## 2026-12-22 · 三项跨页口径一致性对齐（检验周期 / 超期未检 / 员工工时）
 
 - **检验周期明细表**（`cycle-time/page.tsx`）：改用各方法独立的 `dim_method.target_days` 判达标并新增「目标时限」列（无时限带 `*` 回落默认 14 天）；`methodTargetsQuery` 缓存由 `Infinity` 改为 5 分钟。

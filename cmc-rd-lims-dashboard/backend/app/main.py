@@ -10,6 +10,7 @@ from app.core import database, security
 from app.core.config import settings
 from app.core.exceptions import LIMSException, lims_exception_handler
 from app.core.logging import configure_logging, logger
+from app.core.telemetry import classify_error, sanitize_query_meta, write_telemetry_record
 
 
 @asynccontextmanager
@@ -40,9 +41,14 @@ SLOW_API_MS = 500.0
 
 @app.middleware("http")
 async def api_telemetry_middleware(request: Request, call_next):
-    """轻量接口使用与慢查询观测日志：仅记路径/参数键/耗时/状态码，不落库、不记录敏感信息。"""
-    path = request.url.path
-    if not path.startswith("/api/v1/"):
+    """
+    轻量匿名接口观测中间件：
+    - 仅记录 FastAPI 路由模板（如 /api/v1/admin/employees/{employee_id}），严禁记录原始 URL 路径；
+    - 仅记录白名单枚举/分桶参数、耗时、状态码与错误分类，严禁记录工号、姓名、IP、样品号、搜索词或堆栈；
+    - 写入按日轮转 JSONL（自动清理 >30 天文件），不写业务数据库表。
+    """
+    raw_path = request.url.path
+    if not raw_path.startswith("/api/v1/"):
         return await call_next(request)
     t0 = time.perf_counter()
     status_code = 500
@@ -52,16 +58,36 @@ async def api_telemetry_middleware(request: Request, call_next):
         return response
     finally:
         dur_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        if path != "/api/v1/health":
-            log_fn = logger.warning if (dur_ms >= SLOW_API_MS or status_code >= 500) else logger.info
+        route = request.scope.get("route")
+        route_tpl = getattr(route, "path", None)
+        if not isinstance(route_tpl, str) or not route_tpl.startswith("/api/v1/"):
+            route_tpl = "/api/v1/unmatched"
+        if route_tpl not in ("/api/v1/health", "/api/v1/lims/telemetry/event"):
+            q_meta = sanitize_query_meta(request.query_params)
+            err_cls = classify_error(status_code)
+            is_slow = dur_ms >= SLOW_API_MS
+            log_fn = logger.warning if (is_slow or status_code >= 500) else logger.info
             log_fn(
                 "api_access",
                 method=request.method,
-                path=path,
-                query_keys=sorted(set(request.query_params.keys())),
+                route=route_tpl,
                 status_code=status_code,
+                error_class=err_cls,
                 duration_ms=dur_ms,
-                slow=(dur_ms >= SLOW_API_MS),
+                slow=is_slow,
+                meta=q_meta,
+            )
+            write_telemetry_record(
+                {
+                    "kind": "api_access",
+                    "method": request.method,
+                    "route": route_tpl,
+                    "status_code": status_code,
+                    "error_class": err_cls,
+                    "duration_ms": dur_ms,
+                    "slow": is_slow,
+                    "meta": q_meta,
+                }
             )
 
 app.add_middleware(

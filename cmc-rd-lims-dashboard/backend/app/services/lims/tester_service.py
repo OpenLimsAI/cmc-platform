@@ -221,7 +221,7 @@ def compute_period_speed_and_cycle(
 
         mc = r["method_code"]
         sm = r["std_minutes"]
-        if not mc or sm is None or sm <= 0:
+        if not mc:
             continue
 
         key = (r["group_id"] or "", mc)
@@ -233,6 +233,13 @@ def compute_period_speed_and_cycle(
 
         if not hist:
             continue
+        # 慢件判定只比较实际耗时 bd_ac 与同方法历史 P90，不依赖 std_minutes，
+        # 必须在过滤缺失工时之前统计，避免 PA820011 等缺工时方法的慢件被漏计。
+        if hp90 is not None and int(bd_ac) > hp90:
+            slow_test_n += 1
+
+        if sm is None or sm <= 0:
+            continue
         p_i = hist_midrank_percentile(hist, int(bd_ac))
         if p_i is None:
             continue
@@ -242,8 +249,6 @@ def compute_period_speed_and_cycle(
             fallback_12m_n += 1
         elif mode == "low_hist":
             low_hist_n += 1
-        if hp90 is not None and int(bd_ac) > hp90:
-            slow_test_n += 1
 
     valid_n = len(p_items)
     is_small = valid_n < SMALL_SAMPLE_MIN_N or valid_hours < SMALL_SAMPLE_MIN_HOURS

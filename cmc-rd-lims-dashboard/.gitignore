@@ -45,3 +45,7 @@ Thumbs.db
 
 # DB backups (Phase 1 of MDM 归一 migration)
 backups/
+
+# Weekly diagnostic archives & ad-hoc validation outputs
+reports/
+output/
