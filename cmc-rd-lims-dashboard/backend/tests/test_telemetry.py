@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.core import telemetry
+from app.core import security, telemetry
 from app.core.auth import CurrentUser, require_view
 from app.main import app
 
@@ -58,10 +58,12 @@ def test_prune_old_telemetry_files_respects_retention_days(tmp_path: Path):
 def test_middleware_logs_route_template_never_employee_id(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(telemetry, "TELEMETRY_DIR", tmp_path)
     monkeypatch.setattr(telemetry, "_last_prune_date", None)
+    # 固定启用鉴权，避免无 .env 的 CI 开放模式绕过 401 直接触发 DB 500
+    monkeypatch.setattr(security, "auth_configured", lambda: True)
     # 故意请求含工号路径的管理员接口（未携带鉴权 → 401），验证落盘只含路由模板，绝不泄露工号
     client = TestClient(app, raise_server_exceptions=False)
     resp = client.put("/api/v1/admin/employees/SECRET_EMP_99887", json={"is_active": True})
-    assert resp.status_code in (401, 403)
+    assert resp.status_code == 401
 
     files = list(tmp_path.glob("telemetry_*.jsonl"))
     assert len(files) == 1
@@ -69,7 +71,7 @@ def test_middleware_logs_route_template_never_employee_id(tmp_path: Path, monkey
     assert "SECRET_EMP_99887" not in text
     rows = [json.loads(line) for line in text.strip().splitlines()]
     assert rows[-1]["route"] == "/api/v1/admin/employees/{employee_id}"
-    assert rows[-1]["error_class"] in ("auth_expired", "forbidden")
+    assert rows[-1]["error_class"] == "auth_expired"
 
 
 def test_ui_telemetry_endpoint_enforces_strict_whitelist(tmp_path: Path, monkeypatch):
