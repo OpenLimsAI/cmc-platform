@@ -149,6 +149,23 @@ def test_compute_period_speed_small_sample_and_p90_gating():
     assert res_full["slow_test_n"] == 2
 
 
+def test_slow_test_n_counts_missing_std_minutes():
+    """
+    GPT 复核缺陷修复验证：
+    缺失 std_minutes 的方法（如 PA820011）不参与工时加权速度分位，
+    但只要有同方法历史 P90 且耗时严格大于历史 P90，仍必须计入 slow_test_n（防止漏计慢件）。
+    """
+    hist = {("TT7", "PA820011"): {"2026-10": {1: 8, 2: 2}}}  # hist P90 = 2
+    rows = [
+        {"test_id": "m1", "group_id": "TT7", "method_code": "PA820011", "std_minutes": None, "bd_ac": 5},
+        {"test_id": "m2", "group_id": "TT7", "method_code": "PA820011", "std_minutes": 0.0, "bd_ac": 3},
+        {"test_id": "m3", "group_id": "TT7", "method_code": "PA820011", "std_minutes": None, "bd_ac": 2},
+    ]
+    res = tester_service.compute_period_speed_and_cycle(rows, hist, date(2026, 11, 1))
+    assert res["speed_valid_n"] == 0  # 缺工时不参与工时加权速度
+    assert res["slow_test_n"] == 2  # bd_ac=5 和 bd_ac=3 严格 > hist_p90(2)，bd_ac=2 不计入
+
+
 # ---------- 4. 任务消化率守恒单测 ----------
 
 

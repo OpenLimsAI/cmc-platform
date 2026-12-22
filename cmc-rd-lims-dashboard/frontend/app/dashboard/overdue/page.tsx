@@ -6,7 +6,8 @@ export const dynamic = "force-dynamic"
 import { useQuery } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
 import { useEffect, useMemo, useState } from "react"
-import { fetchOverdue, fetchOverdueList, type OverdueListItem } from "@/lib/api"
+import { fetchOverdue, fetchOverdueList, formatApiError, type OverdueListItem } from "@/lib/api"
+import { downloadCSV } from "@/lib/utils"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { StatCard } from "@/components/stat-card"
 import { FilterCombo } from "@/components/filter-combo"
@@ -25,7 +26,7 @@ type FilterState = Record<FilterKey, string | null>
 
 const fmtDate = (v: string | null) => (v ? dayjs(v).format("YYYY-MM-DD") : "—")
 
-// 默认超期阈值（自然日）；方法有检验时限(target_days)时以其为准
+// 默认超期阈值（工作日）；方法有检验时限(target_days)时以其为准
 const DEFAULT_OVERDUE_LIMIT = 14
 
 // 饼图标签缩写：仅用于图中标识（label / legend），tooltip 与明细表仍显示全称
@@ -56,12 +57,12 @@ export default function OverduePage() {
   const today = dayjs().format("YYYY-MM-DD")
   const asOf = searchParams.get("end_date") ?? today
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["overdue", asOf, groups],
     queryFn: () => fetchOverdue({ as_of: asOf, groups: groups.length ? groups : undefined }),
   })
 
-  const { data: listData, isLoading: listLoading, isError: listError } = useQuery({
+  const { data: listData, isLoading: listLoading, isError: listError, error: listErrObj } = useQuery({
     queryKey: ["overdue-list", asOf, groups],
     queryFn: () => fetchOverdueList({ as_of: asOf, groups: groups.length ? groups : undefined }),
   })
@@ -176,7 +177,7 @@ export default function OverduePage() {
       </div>
 
       {isLoading && <p className="text-sm text-gray-400">加载中…</p>}
-      {isError && <p className="text-sm text-red-500">数据加载失败，请确认后端服务已启动</p>}
+      {isError && <p className="text-sm text-red-500">{formatApiError(error)}</p>}
 
       {data && (
         <>
@@ -187,7 +188,7 @@ export default function OverduePage() {
             <StatCard label="检毕未授权" value={data.summary.unauthorized.toLocaleString()} scheme="lapis"  />
           </div>
           <p className="text-xs text-gray-400">
-            口径说明：截至 {asOf} 前所有已收样样品（received_dt ≤ {asOf}），统计有效检项（去重 test_id），排除 status=&apos;X&apos;。
+            口径说明：按截止日 {asOf} 历史回溯快照统计（去重 test_id，排除取消 X）；上方三类已收样未授权之和与下方「未完成检项分布」严格一致。
           </p>
 
           <div className="grid grid-cols-1 gap-4">
@@ -195,6 +196,7 @@ export default function OverduePage() {
               <CardContent className="pt-4">
                 <ReactECharts
                   option={pieOption("未完成检项分布", data.incomplete_distribution)}
+                  notMerge={true}
                   style={{ height: 380 }}
                 />
               </CardContent>
@@ -203,6 +205,7 @@ export default function OverduePage() {
               <CardContent className="pt-4">
                 <ReactECharts
                   option={pieOption("未送样检项分布", data.unsubmitted_distribution)}
+                  notMerge={true}
                   style={{ height: 380 }}
                 />
               </CardContent>
@@ -211,10 +214,10 @@ export default function OverduePage() {
         </>
       )}
 
-      {/* 超期未检明细表（已分配未授权检项，按超期天数倒序） */}
+      {/* 超期未检明细表（已分配未授权检项，按分配至今工作日倒序） */}
       <Card>
         <CardHeader className="pb-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-sm font-medium text-gray-700">
               超期未检明细
               {listData && (
@@ -224,14 +227,41 @@ export default function OverduePage() {
                 </span>
               )}
             </CardTitle>
-            <span className="text-xs text-gray-400">
-              已分配未授权检项 · 超期天数 = {asOf} − 分配日期（自然日）· 倒序 · <span className="text-red-600">红色</span>=超检验时限（无时限按 {DEFAULT_OVERDUE_LIMIT} 天）
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs text-gray-400">
+                已分配未授权检项 · 分配至今（工作日，与检验时限同口径）· 倒序 · <span className="text-red-600">红色</span>=超检验时限（无时限按 {DEFAULT_OVERDUE_LIMIT} 工作日）
+              </span>
+              <button
+                onClick={() =>
+                  downloadCSV(
+                    filteredItems.map((it) => ({
+                      "分配至今(工作日)": it.overdue_days ?? "",
+                      "检验时限(工作日)": it.target_days ?? DEFAULT_OVERDUE_LIMIT,
+                      状态: it.overdue_bucket === "unauthorized" ? "检毕未授权" : "分配未完成",
+                      样品编号: it.sample_id ?? "",
+                      检验员: it.starter ?? "",
+                      项目编号: it.project_id ?? "",
+                      样品名称: it.sample_name ?? "",
+                      批号: it.batch_number ?? "",
+                      检验方法: it.method_name ?? "",
+                      组别: it.group_id ?? "",
+                      收样日期: fmtDate(it.sample_received_dt),
+                      分配日期: fmtDate(it.assigned_dt),
+                    })),
+                    `overdue_${asOf}.csv`
+                  )
+                }
+                disabled={filteredItems.length === 0}
+                className="text-xs text-indigo-600 hover:text-indigo-800 border border-indigo-200 rounded px-2 py-0.5 transition-colors disabled:opacity-40"
+              >
+                导出 CSV
+              </button>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="px-0 pb-4">
           {listLoading && <p className="text-sm text-gray-400 py-8 text-center">加载中…</p>}
-          {listError && <p className="text-sm text-red-500 py-8 text-center">数据加载失败</p>}
+          {listError && <p className="text-sm text-red-500 py-8 text-center">{formatApiError(listErrObj)}</p>}
           {listData && (
             <>
               {/* 联动筛选框：任一筛选会缩小其他筛选框的可选项 */}
@@ -259,7 +289,7 @@ export default function OverduePage() {
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-10">
                   <tr className="border-b bg-gray-50 text-gray-500">
-                    <th className="px-4 py-2 text-right font-medium whitespace-nowrap">超期天数</th>
+                    <th className="px-4 py-2 text-right font-medium whitespace-nowrap">分配至今(工作日)</th>
                     <th className="px-4 py-2 text-left font-medium whitespace-nowrap">状态</th>
                     <th className="px-4 py-2 text-left font-medium whitespace-nowrap">样品编号</th>
                     <th className="px-4 py-2 text-left font-medium whitespace-nowrap">检验员</th>

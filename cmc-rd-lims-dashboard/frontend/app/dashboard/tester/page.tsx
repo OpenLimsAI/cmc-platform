@@ -3,7 +3,7 @@
 // + 2 项辅助指标（检验周期 P90 及慢件数、任务消化率）+ 在手清单 + 趋势图
 // 口径见 docs/tester_evaluation_spec.md §8 与 docs/tester_workbench.md
 export const dynamic = "force-dynamic"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import dayjs from "dayjs"
@@ -14,6 +14,7 @@ import {
   fetchTesterSummary,
   fetchTesterTasks,
   formatApiError,
+  trackUiEvent,
   type TesterTaskItem,
 } from "@/lib/api"
 import { getUser } from "@/lib/auth"
@@ -410,6 +411,42 @@ export default function TesterPage() {
   const firstError = listQuery.error ?? summaryQuery.error ?? tasksQuery.error
   const isError = listQuery.isError || summaryQuery.isError || tasksQuery.isError
 
+  // 精简匿名首屏结果与异常观测（绝不上传检验员、检验组或样品信息）
+  const mountTsRef = useRef<number>(0)
+  const trackedInitialRef = useRef<boolean>(false)
+  const trackedErrorRef = useRef<boolean>(false)
+  useEffect(() => {
+    mountTsRef.current = performance.now()
+  }, [])
+  useEffect(() => {
+    if (trackedInitialRef.current) return
+    if (listQuery.isSuccess && testers.length === 0 && !urlTester) {
+      trackedInitialRef.current = true
+      trackUiEvent({
+        page: "tester",
+        action: "page_view",
+        outcome: "empty",
+        load_ms: Math.round(performance.now() - mountTsRef.current),
+      })
+    } else if (summaryQuery.isSuccess && tasksQuery.isSuccess) {
+      trackedInitialRef.current = true
+      trackUiEvent({
+        page: "tester",
+        action: "page_view",
+        outcome: allTasks.length > 0 || (summary?.month_completed_n ?? 0) > 0 ? "ok" : "empty",
+        load_ms: Math.round(performance.now() - mountTsRef.current),
+      })
+    }
+  }, [listQuery.isSuccess, testers.length, urlTester, summaryQuery.isSuccess, tasksQuery.isSuccess, allTasks.length, summary?.month_completed_n])
+  useEffect(() => {
+    if (isError && !trackedErrorRef.current) {
+      trackedErrorRef.current = true
+      trackUiEvent({ page: "tester", action: "load_error", outcome: "error" })
+    } else if (!isError) {
+      trackedErrorRef.current = false
+    }
+  }, [isError])
+
   return (
     <div className="space-y-6">
       {/* 标题 + 选人 + 月份 + 阈值 */}
@@ -447,7 +484,10 @@ export default function TesterPage() {
             统计期
             <select
               value={selectedMonthKey}
-              onChange={(e) => setSelectedMonthKey(e.target.value)}
+              onChange={(e) => {
+                setSelectedMonthKey(e.target.value)
+                trackUiEvent({ page: "tester", action: "switch_period", outcome: "ok" })
+              }}
               className="border rounded px-2 py-1 text-sm text-gray-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
             >
               {monthOptions.map((m) => (
@@ -731,7 +771,7 @@ export default function TesterPage() {
             口径说明：本期 = {dayjs(asOf).startOf("month").format("YYYY-MM-DD")} ~ {asOf}，产出按检毕日归属；
             在手超时限 = 收样至今工作日 &gt; 全流程参考时限（未设按 {defaultTarget} 天），最老在手收样于{" "}
             {summary.oldest_received_dt ? fmtDate(summary.oldest_received_dt) : "—"}；
-            注：历史转单无法在当前快照完全还原，源库物理删项待 ETL 源端对账隔离。
+            注：历史转单无法在当前快照完全还原，源库物理删项已由 ETL 源端对账自动隔离。
           </p>
         </div>
       )}
@@ -753,7 +793,10 @@ export default function TesterPage() {
                   {FILTERS.map((f, idx) => (
                     <button
                       key={f.key}
-                      onClick={() => setFilter(f.key)}
+                      onClick={() => {
+                        setFilter(f.key)
+                        trackUiEvent({ page: "tester", action: "filter_click", outcome: "ok" })
+                      }}
                       className={`px-2.5 py-1 transition-colors ${idx > 0 ? "border-l" : ""} ${
                         filter === f.key ? "bg-indigo-600 text-white" : "text-gray-500 hover:bg-gray-50"
                       }`}
@@ -769,7 +812,10 @@ export default function TesterPage() {
                   {(["test", "sample"] as ViewMode[]).map((m, idx) => (
                     <button
                       key={m}
-                      onClick={() => setViewMode(m)}
+                      onClick={() => {
+                        setViewMode(m)
+                        trackUiEvent({ page: "tester", action: "view_mode_toggle", outcome: "ok" })
+                      }}
                       className={`px-2.5 py-1 transition-colors ${idx > 0 ? "border-l" : ""} ${
                         viewMode === m ? "bg-gray-700 text-white" : "text-gray-500 hover:bg-gray-50"
                       }`}
@@ -779,7 +825,10 @@ export default function TesterPage() {
                   ))}
                 </div>
                 <button
-                  onClick={exportCsv}
+                  onClick={() => {
+                    trackUiEvent({ page: "tester", action: "export_csv", outcome: "ok" })
+                    exportCsv()
+                  }}
                   disabled={filteredTasks.length === 0}
                   className="text-xs text-indigo-600 hover:text-indigo-800 border border-indigo-200 rounded px-2 py-0.5 transition-colors disabled:opacity-40"
                 >

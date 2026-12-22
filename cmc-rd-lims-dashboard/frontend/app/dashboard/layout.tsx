@@ -11,8 +11,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <Suspense>
         <DashboardSidebar />
       </Suspense>
-      <main className="flex-1 min-w-0 px-6 py-6 overflow-auto">
-        <Suspense>{children}</Suspense>
+      <main className="flex-1 min-w-0 px-6 py-6 overflow-auto flex flex-col">
+        <div className="flex-1">
+          <Suspense>{children}</Suspense>
+        </div>
+        <footer className="mt-10 pt-4 border-t border-gray-100 text-[11px] text-gray-400">
+          本系统收集匿名功能使用次数和运行异常，用于改善看板体验。使用统计不关联个人身份，不用于考勤、绩效或人员行为评价。
+        </footer>
       </main>
     </div>
   )

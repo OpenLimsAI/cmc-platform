@@ -86,3 +86,23 @@ def test_admin_pydantic_validation_and_nullable_clear():
     assert "std_minutes" in upd.model_fields_set
     assert "target_days" in upd.model_fields_set
     assert upd.std_minutes is None and upd.target_days is None
+
+
+def test_overdue_historical_backtracking_and_workday_units():
+    """超期未检顶部 4 卡须按 as_of 回溯快照，保留 status='U'（源库 U 态也有登录收样时间），且明细表统一用工作日。"""
+    src_ov = inspect.getsource(stats_service.get_overdue)
+    assert "test_authorised_dt IS NULL OR test_authorised_dt >=" in src_ov
+    assert "UPPER(COALESCE(test_status, '')) = 'U'" in src_ov
+    assert "sample_received_dt IS NULL" in src_ov
+    assert "sample_received_dt >=" in src_ov
+
+    src_list = inspect.getsource(stats_service.get_overdue_list)
+    assert '_biz_days_between("v.assigned_dt", "CAST(:end_date AS date)")' in src_list
+
+
+def test_workload_by_method_includes_unassigned_matching_kpi():
+    """员工工时按方法占比保留未分配检项，与顶部总工时 KPI 合计一致。"""
+    src = inspect.getsource(stats_service.get_workload_by_method)
+    assert "require_tester=False" in src
+    where_no_tester = stats_service._workload_where("pending", "TRUE", require_tester=False)
+    assert "v.tester IS NOT NULL" not in where_no_tester
