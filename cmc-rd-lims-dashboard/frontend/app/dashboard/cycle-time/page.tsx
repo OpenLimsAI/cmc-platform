@@ -195,7 +195,7 @@ export default function CycleTimePage() {
   const methodTargetsQuery = useQuery({
     queryKey: ["method-targets"],
     queryFn: fetchMethodTargets,
-    staleTime: Infinity,
+    staleTime: 5 * 60 * 1000,
   })
 
   // 当前超时限检项数（未检完·收样至今工作日 > 检验时限，无则默认 targetDays）
@@ -320,24 +320,38 @@ export default function CycleTimePage() {
     })
   }, [methodTrendQuery.data, stagesTrendQuery.data, methodTargetsQuery.data])
 
-  // 明细表（合并上期 delta + 4 段细分）
+  // 明细表（合并上期 delta + 4 段细分 + 各方法独立 target_days）
   const tableData = useMemo(() => {
     const curr = currQuery.data?.items ?? []
     const prev = prevQuery.data?.items ?? []
     const stages = stagesByMethodQuery.data?.items ?? []
+    const targets = methodTargetsQuery.data ?? []
     const prevMap = Object.fromEntries(prev.map((i) => [i.method_code, i.avg_cycle_days]))
     const stagesMap: Record<string, typeof stages[number]> = Object.fromEntries(
       stages.filter((s) => s.method_code).map((s) => [s.method_code as string, s])
     )
+    const targetMap: Record<string, number> = {}
+    for (const t of targets) {
+      if (t.method_code && t.target_days !== null) targetMap[t.method_code] = t.target_days
+    }
     return curr.map((item) => {
       const prevAvg = item.method_code ? prevMap[item.method_code] ?? null : null
       const delta = item.avg_cycle_days !== null && prevAvg !== null
         ? parseFloat((item.avg_cycle_days - prevAvg).toFixed(1))
         : null
       const stage = item.method_code ? stagesMap[item.method_code] : undefined
-      return { ...item, delta, stage }
+      const methodTarget = item.method_code && targetMap[item.method_code] !== undefined
+        ? targetMap[item.method_code]
+        : null
+      return {
+        ...item,
+        delta,
+        stage,
+        rowTarget: methodTarget ?? targetDays,
+        targetIsDefault: methodTarget === null,
+      }
     })
-  }, [currQuery.data, prevQuery.data, stagesByMethodQuery.data])
+  }, [currQuery.data, prevQuery.data, stagesByMethodQuery.data, methodTargetsQuery.data, targetDays])
 
   const isLoading = trendQuery.isLoading || currQuery.isLoading
   const isError = trendQuery.isError || currQuery.isError
@@ -543,6 +557,7 @@ export default function CycleTimePage() {
                       检项名称: i.method_name,
                       完成数: i.completed_n,
                       "平均周期(天)": i.avg_cycle_days?.toFixed(1) ?? "",
+                      "目标时限(天)": i.rowTarget,
                       "分配前(天)": i.stage?.alloc_avg_days?.toFixed(1) ?? "",
                       "待检(天)": i.stage?.wait_avg_days?.toFixed(1) ?? "",
                       "检验中(天)": i.stage?.test_avg_days?.toFixed(1) ?? "",
@@ -552,7 +567,7 @@ export default function CycleTimePage() {
                       "最长(天)": i.max_cycle_days ?? "",
                       "较上期(天)": i.delta?.toFixed(1) ?? "",
                       趋势: trendLabel(i.delta),
-                      达标: (i.avg_cycle_days ?? 0) <= targetDays ? "✓" : "✗",
+                      达标: (i.avg_cycle_days ?? 0) <= i.rowTarget ? "✓" : "✗",
                     })),
                     `cycle_time_${tableStart}_${tableEnd}.csv`
                   )
@@ -570,7 +585,7 @@ export default function CycleTimePage() {
           ) : (
             <>
               <p className="text-xs text-gray-400 px-4 py-2">
-                共 {tableData.length} 个检项，其中 {tableData.filter((i) => (i.avg_cycle_days ?? 0) > targetDays).length} 个均值超目标周期（{targetDays} 天）；
+                共 {tableData.length} 个检项，其中 {tableData.filter((i) => (i.avg_cycle_days ?? 0) > i.rowTarget).length} 个均值超各自目标时限（未设时限者带 *，按默认 {targetDays} 天）；
                 红色 = 超目标 / 较上期延长 / 该方法的瓶颈段，绿色 = 达标或改善。
                 各段独立平均，端点缺失的检项不计入该段。
               </p>
@@ -581,6 +596,7 @@ export default function CycleTimePage() {
                       <th className="text-left px-4 py-2 font-medium">检项名称</th>
                       <th className="text-right px-4 py-2 font-medium">完成数</th>
                       <th className="text-right px-4 py-2 font-medium">平均周期</th>
+                      <th className="text-right px-4 py-2 font-medium">目标时限</th>
                       <th className="text-right px-4 py-2 font-medium" style={{ color: STAGE_COLORS.alloc }}>分配前</th>
                       <th className="text-right px-4 py-2 font-medium" style={{ color: STAGE_COLORS.wait }}>待检</th>
                       <th className="text-right px-4 py-2 font-medium" style={{ color: STAGE_COLORS.test }}>检验中</th>
@@ -595,7 +611,7 @@ export default function CycleTimePage() {
                   </thead>
                   <tbody>
                     {tableData.map((item, idx) => {
-                      const overTarget = (item.avg_cycle_days ?? 0) > targetDays
+                      const overTarget = (item.avg_cycle_days ?? 0) > item.rowTarget
                       const pass = !overTarget
                       const stage = item.stage
                       const bn = stage?.bottleneck_stage ?? null
@@ -614,6 +630,12 @@ export default function CycleTimePage() {
                           <td className="px-4 py-2 text-right tabular-nums">{item.completed_n.toLocaleString()}</td>
                           <td className={`px-4 py-2 text-right tabular-nums font-bold ${overTarget ? "text-red-600" : "text-green-600"}`}>
                             {item.avg_cycle_days?.toFixed(1) ?? "—"}
+                          </td>
+                          <td
+                            className="px-4 py-2 text-right tabular-nums text-gray-500"
+                            title={item.targetIsDefault ? `方法未设时限，按默认 ${targetDays} 天` : `方法设定时限 ${item.rowTarget} 天`}
+                          >
+                            {item.rowTarget}{item.targetIsDefault ? "*" : ""}
                           </td>
                           {stageCell("alloc", stage?.alloc_avg_days)}
                           {stageCell("wait", stage?.wait_avg_days)}

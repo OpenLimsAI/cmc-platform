@@ -585,14 +585,15 @@ async def get_project_distribution(
 
 # ---------- 员工工时汇总 ----------
 
-def _workload_where(scope: str, group_sql: str) -> str:
+def _workload_where(scope: str, group_sql: str, require_tester: bool = True) -> str:
+    tester_sql = "AND v.tester IS NOT NULL AND TRIM(v.tester) <> ''" if require_tester else ""
     if scope == "submitted":
         return f"""
             v.sample_received_dt >= CAST(:start AS date)
             AND v.sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
             AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X','U')
             AND UPPER(COALESCE(v.test_status,   '')) NOT IN ('X','U')
-            AND v.tester IS NOT NULL AND TRIM(v.tester) <> ''
+            {tester_sql}
             AND {group_sql}
         """
     elif scope == "pending":
@@ -602,7 +603,7 @@ def _workload_where(scope: str, group_sql: str) -> str:
                  OR v.test_authorised_dt >= (CAST(:end_date AS date) + INTERVAL '1 day'))
             AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X','U')
             AND UPPER(COALESCE(v.test_status,   '')) NOT IN ('X','U')
-            AND v.tester IS NOT NULL AND TRIM(v.tester) <> ''
+            {tester_sql}
             AND {group_sql}
         """
     else:  # completed (default)
@@ -610,7 +611,7 @@ def _workload_where(scope: str, group_sql: str) -> str:
             v.test_authorised_dt >= CAST(:start AS date)
             AND v.test_authorised_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
             AND UPPER(COALESCE(v.test_status, '')) <> 'X'
-            AND v.tester IS NOT NULL AND TRIM(v.tester) <> ''
+            {tester_sql}
             AND {group_sql}
         """
 
@@ -732,26 +733,19 @@ async def get_workload_by_method(
     groups: list[str] | None = None,
     scope: str = "completed",
 ) -> list[dict]:
-    """各口径（submitted/completed/pending）方法工时占比，用于饼图。"""
+    """各口径（submitted/completed/pending）方法工时占比，保留未分配检项以与顶部总工时 KPI 一致。"""
     group_sql, _ = _group_clause(groups)
-    where = _workload_where(scope, group_sql)
+    where = _workload_where(scope, group_sql, require_tester=False)
     sql = f"""
-        WITH raw AS (
-            SELECT v.method_code,
-                   v.test_id,
-                   m.std_minutes
-            FROM mart.v_test_task_monitor v
-            LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
-            WHERE {where}
-        )
         SELECT
-            COALESCE(dm.method_name, r.method_code, '（未知）') AS method_name,
-            r.method_code,
-            COUNT(DISTINCT r.test_id)                           AS test_n,
-            ROUND(COALESCE(SUM(r.std_minutes),0)/60.0,1)       AS total_hours
-        FROM raw r
-        LEFT JOIN mart.dim_method dm ON r.method_code = dm.method_code
-        GROUP BY r.method_code, dm.method_name
+            COALESCE(m.method_name, v.method_code, '（未知）') AS method_name,
+            v.method_code,
+            COUNT(DISTINCT v.test_id)                           AS test_n,
+            ROUND(COALESCE(SUM(m.std_minutes), 0) / 60.0, 1)   AS total_hours
+        FROM mart.v_test_task_monitor v
+        LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
+        WHERE {where}
+        GROUP BY v.method_code, m.method_name
         ORDER BY total_hours DESC
     """
     result = await db.execute(text(sql), {"start": start, "end_date": end_date})
@@ -803,33 +797,49 @@ async def get_overdue(
     group_sql, _ = _group_clause(groups)
     params = {"end_date": as_of}
 
-    # 四类计数，UNION ALL 一次查完
+    # 四类计数统一按截止日 as_of 回溯快照（左闭右开 end_excl = as_of + 1 天），
+    # 保证：unassigned + inprogress + unauthorized == 未完成饼图合计；unsubmitted == 未送样饼图合计。
+    end_excl = "(CAST(:end_date AS date) + INTERVAL '1 day')"
+    unsub_cond = f"""
+        request_dt < {end_excl}
+        AND (sample_received_dt IS NULL OR sample_received_dt >= {end_excl})
+        AND UPPER(COALESCE(sample_status, '')) <> 'X'
+        AND UPPER(COALESCE(test_status,   '')) <> 'X'
+    """
+    pending_cond = f"""
+        sample_received_dt IS NOT NULL
+        AND sample_received_dt < {end_excl}
+        AND (test_authorised_dt IS NULL OR test_authorised_dt >= {end_excl})
+        AND UPPER(COALESCE(sample_status, '')) NOT IN ('X','U')
+        AND UPPER(COALESCE(test_status,   '')) NOT IN ('X','U')
+    """
+
     sql_summary = f"""
         SELECT 'unsubmitted' AS category, COUNT(DISTINCT test_id) AS n
         FROM mart.v_test_task_monitor
-        WHERE test_status = 'U'
-          AND request_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
+        WHERE {unsub_cond}
           AND {group_sql}
         UNION ALL
         SELECT 'unassigned', COUNT(DISTINCT test_id)
         FROM mart.v_test_task_monitor
-        WHERE test_status = 'V'
-          AND (tester IS NULL OR TRIM(tester) = '')
-          AND sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
+        WHERE {pending_cond}
+          AND (test_completed_dt IS NULL OR test_completed_dt >= {end_excl})
+          AND (assigned_dt IS NULL OR assigned_dt >= {end_excl})
           AND {group_sql}
         UNION ALL
         SELECT 'inprogress', COUNT(DISTINCT test_id)
         FROM mart.v_test_task_monitor
-        WHERE test_status = 'V'
-          AND (tester IS NOT NULL AND TRIM(tester) <> '')
-          AND test_completed_dt IS NULL
-          AND sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
+        WHERE {pending_cond}
+          AND (test_completed_dt IS NULL OR test_completed_dt >= {end_excl})
+          AND assigned_dt IS NOT NULL
+          AND assigned_dt < {end_excl}
           AND {group_sql}
         UNION ALL
         SELECT 'unauthorized', COUNT(DISTINCT test_id)
         FROM mart.v_test_task_monitor
-        WHERE test_status = 'C'
-          AND sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
+        WHERE {pending_cond}
+          AND test_completed_dt IS NOT NULL
+          AND test_completed_dt < {end_excl}
           AND {group_sql}
     """
 
@@ -838,10 +848,11 @@ async def get_overdue(
                COUNT(DISTINCT v.test_id) AS test_count
         FROM mart.v_test_task_monitor v
         LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
-        WHERE v.sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
-          AND UPPER(COALESCE(v.test_status, '')) NOT IN ('X','U')
-          AND (v.test_authorised_dt IS NULL
-               OR v.test_authorised_dt >= (CAST(:end_date AS date) + INTERVAL '1 day'))
+        WHERE v.sample_received_dt IS NOT NULL
+          AND v.sample_received_dt < {end_excl}
+          AND (v.test_authorised_dt IS NULL OR v.test_authorised_dt >= {end_excl})
+          AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X','U')
+          AND UPPER(COALESCE(v.test_status,   '')) NOT IN ('X','U')
           AND {group_sql}
         GROUP BY v.method_code, m.method_name
         ORDER BY test_count DESC
@@ -852,8 +863,10 @@ async def get_overdue(
                COUNT(DISTINCT v.test_id) AS test_count
         FROM mart.v_test_task_monitor v
         LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
-        WHERE v.request_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
-          AND v.test_status = 'U'
+        WHERE v.request_dt < {end_excl}
+          AND (v.sample_received_dt IS NULL OR v.sample_received_dt >= {end_excl})
+          AND UPPER(COALESCE(v.sample_status, '')) <> 'X'
+          AND UPPER(COALESCE(v.test_status,   '')) <> 'X'
           AND {group_sql}
         GROUP BY v.method_code, m.method_name
         ORDER BY test_count DESC
@@ -884,17 +897,13 @@ async def get_overdue_list(
     groups: list[str] | None = None,
 ) -> list[dict]:
     """
-    超期未检明细：已分配但未授权放行(排除 X)的检项，按"超期未检时间"倒序。
-
-    口径（见 rd-lims-etl/docs/指标口径.md §4.1，2026-06-03 决策）：
-    - 超期未检时间 overdue_days = as_of − assigned_dt（自然日，分配起算）
-    - 范围 = assigned_dt 非空 且 test_authorised_dt 空 且 test_status<>'X'
-      （即 v_overdue_snapshot 的 inprogress + unauthorized 两桶；未分配/未送样无分配日，不入表）
-    - starter（检验员）= tester，JOIN mart.dim_employee 取姓名（无字典记录时回落工号）
-    - target_days = mart.dim_method.target_days（检验时限，用于前端飘红阈值；现 10/79 补录）
+    超期未检明细：截至 as_of 已收样已分配但未授权放行（排除 X/U）的检项，按分配至今工作日倒序。
+    - overdue_days = 分配日 → as_of 工作日（与 target_days 同口径，排周末不计起日计止日）
+    - 范围与 get_overdue 的 inprogress + unauthorized 桶严格一致
     """
     group_sql, _ = _group_clause(groups)
     params = {"end_date": as_of}
+    bd_expr = _biz_days_between("v.assigned_dt", "CAST(:end_date AS date)")
 
     sql = f"""
         SELECT
@@ -912,22 +921,26 @@ async def get_overdue_list(
             v.sample_status,
             m.target_days,
             CASE
-                WHEN v.test_completed_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
+                WHEN v.test_completed_dt IS NOT NULL
+                 AND v.test_completed_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
                                                             THEN 'unauthorized'
                 ELSE 'inprogress'
             END AS overdue_bucket,
-            (CAST(:end_date AS date) - v.assigned_dt::date) AS overdue_days
+            ({bd_expr})::int AS overdue_days
         FROM mart.v_test_task_monitor v
         LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
         -- 只取 employee_id/employee_name，避免 dim_employee.group_id 与 _group_clause 的
         -- 非限定 group_id 冲突（"column reference group_id is ambiguous"）
         LEFT JOIN (SELECT employee_id, employee_name FROM mart.dim_employee) e
                ON v.tester = e.employee_id
-        WHERE v.assigned_dt IS NOT NULL
+        WHERE v.sample_received_dt IS NOT NULL
+          AND v.sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
+          AND v.assigned_dt IS NOT NULL
           AND v.assigned_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
           AND (v.test_authorised_dt IS NULL
                OR v.test_authorised_dt >= (CAST(:end_date AS date) + INTERVAL '1 day'))
-          AND (v.test_status IS NULL OR UPPER(v.test_status) <> 'X')
+          AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X','U')
+          AND UPPER(COALESCE(v.test_status,   '')) NOT IN ('X','U')
           AND {group_sql}
         ORDER BY overdue_days DESC, v.sample_id, v.method_code
     """
