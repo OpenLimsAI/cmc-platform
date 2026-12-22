@@ -106,3 +106,32 @@ def test_workload_by_method_includes_unassigned_matching_kpi():
     assert "require_tester=False" in src
     where_no_tester = stats_service._workload_where("pending", "TRUE", require_tester=False)
     assert "v.tester IS NOT NULL" not in where_no_tester
+
+
+def test_admin_method_discover_and_batch_import_guards():
+    """
+    Admin 未入库方法按需发现与勾选批量导入回归护栏：
+    - /discover 仅只读查 mart.v_test_task_monitor 中未在 mart.dim_method 存在的方法；
+    - /batch-import 只增不删，绝不覆盖已有活跃方法。
+    """
+    import pytest
+    from pydantic import ValidationError
+
+    from app.api.v1.admin import methods as admin_methods
+
+    src_discover = inspect.getsource(admin_methods.discover_uncatalogued_methods)
+    assert "mart.v_test_task_monitor" in src_discover
+    assert "NOT EXISTS" in src_discover
+    assert "mart.dim_method" in src_discover
+    assert "_group_clause" in src_discover
+
+    src_batch = inspect.getsource(admin_methods.batch_import_methods)
+    assert "deleted_at is None" in src_batch
+    assert "skipped += 1" in src_batch
+    assert "db.delete" not in src_batch.lower()
+    assert "delete from" not in src_batch.lower()
+
+    with pytest.raises(ValidationError):
+        admin_methods.BatchImportRequest(items=[])
+    with pytest.raises(ValidationError):
+        admin_methods.BatchImportMethodItem(method_code="PA820011", std_minutes=-5)
