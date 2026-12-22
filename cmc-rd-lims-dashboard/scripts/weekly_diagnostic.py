@@ -435,11 +435,13 @@ async def _connect_readonly(dsn: str) -> asyncpg.Connection:
 
 
 async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemetry_dir: Path, force: bool) -> Path:
+    # 与 backend/app/core/config.py 一致：优先读 backend/.env，再兜底项目根目录 .env
     load_dotenv(BACKEND_DIR / ".env", override=False)
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
     analytics_url = os.environ.get("ANALYTICS_DATABASE_URL", "")
     raw_url = os.environ.get("RAW_DATABASE_URL", "")
     if not analytics_url:
-        raise RuntimeError("未配置 ANALYTICS_DATABASE_URL（请检查 backend/.env 或环境变量）")
+        raise RuntimeError("未配置 ANALYTICS_DATABASE_URL（请检查 .env / backend/.env 或环境变量）")
 
     iso_year, iso_week, _ = as_of.isocalendar()
     week_id = f"{iso_year}-W{iso_week:02d}"
