@@ -13,6 +13,7 @@ import {
   fetchTesterMonthly,
   fetchTesterSummary,
   fetchTesterTasks,
+  formatApiError,
   type TesterTaskItem,
 } from "@/lib/api"
 import { getUser } from "@/lib/auth"
@@ -406,6 +407,7 @@ export default function TesterPage() {
   }, [summary])
 
   const isLoading = listQuery.isLoading || (!!q && (summaryQuery.isLoading || tasksQuery.isLoading))
+  const firstError = listQuery.error ?? summaryQuery.error ?? tasksQuery.error
   const isError = listQuery.isError || summaryQuery.isError || tasksQuery.isError
 
   return (
@@ -483,7 +485,7 @@ export default function TesterPage() {
       </div>
 
       {isLoading && <p className="text-sm text-gray-400">加载中…</p>}
-      {isError && <p className="text-sm text-red-500">数据加载失败，请确认后端服务已启动</p>}
+      {isError && <p className="text-sm text-red-500">{formatApiError(firstError)}</p>}
       {!listQuery.isLoading && testers.length === 0 && !urlTester && (
         <p className="text-sm text-gray-400">当前检验组下没有检验员记录，请在左侧切换检验组或选「全部检验组」。</p>
       )}
@@ -927,7 +929,7 @@ export default function TesterPage() {
             </CardHeader>
             <CardContent>
               {methodChartOption ? (
-                <ReactECharts option={methodChartOption.option} style={{ height: methodChartOption.height }} />
+                <ReactECharts option={methodChartOption.option} notMerge={true} style={{ height: methodChartOption.height }} />
               ) : (
                 <p className="text-sm text-gray-400 py-8 text-center">当前没有在手检项</p>
               )}
@@ -940,7 +942,7 @@ export default function TesterPage() {
             </CardHeader>
             <CardContent>
               {monthlyOption ? (
-                <ReactECharts option={monthlyOption} style={{ height: 300 }} />
+                <ReactECharts option={monthlyOption} notMerge={true} style={{ height: 300 }} />
               ) : (
                 <p className="text-sm text-gray-400 py-8 text-center">{monthlyQuery.isLoading ? "加载中…" : "暂无数据"}</p>
               )}

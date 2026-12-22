@@ -36,7 +36,6 @@ export function Navbar() {
 
   const handleLogout = async () => {
     await logout()
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 登出后整页刷新以清空全部内存态，属有意为之
     window.location.href = withBase("/login")
   }
 
@@ -61,6 +60,14 @@ export function Navbar() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2">
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- 需跳出 basePath="/lims" 返回门户根路径 / */}
+          <a
+            href="/"
+            className="px-2.5 py-1.5 rounded text-xs font-medium text-gray-500 hover:text-gray-800 hover:bg-gray-100 transition-colors whitespace-nowrap"
+            title="返回 CMAB 统一门户"
+          >
+            门户
+          </a>
           {isAdmin(user) && (
             <Link
               href="/admin"

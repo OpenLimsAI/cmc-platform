@@ -1,8 +1,8 @@
 // API 客户端：封装对后端的请求，所有接口调用从此处导出
 // 认证：请求自动带 MDM JWT（Bearer）；access 快过期时用 HttpOnly refresh Cookie 无感续期（对齐 labops 接法）
 import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios"
-import { BASE, clearAuth, getToken, setToken, stripBase, withBase } from "@/lib/auth"
-import { mdmLogin, mdmLogout, mdmRefresh } from "@/lib/cmabSession"
+import { BASE, clearAuth, getToken, stripBase, withBase } from "@/lib/auth"
+import { mdmLogin, mdmLogout, mdmRefresh, type MdmUser } from "@/lib/cmabSession"
 
 // 默认 "/lims"：所有 "/api/v1/..." 调用实际发到 /lims/api/v1/...，经统一门户 nginx（5100）剥掉 /lims 到后端 8030。
 // 一律相对路径、同源，不写死 host:端口（.env.local 里也请写 /lims）。
@@ -77,11 +77,32 @@ api.interceptors.response.use(
 
 export default api
 
+/** 将接口错误转为可读中文提示，优先区分 403 无权限 / 临时密码拦截，避免误报「后端未启动」。 */
+export function formatApiError(err: unknown, fallback = "数据加载失败，请确认后端服务已启动"): string {
+  const axiosErr = err as AxiosError<{ detail?: string | { msg?: string }[] }> | undefined
+  const status = axiosErr?.response?.status
+  const detail = axiosErr?.response?.data?.detail
+  const detailText =
+    typeof detail === "string"
+      ? detail
+      : Array.isArray(detail) && detail[0]?.msg
+      ? detail.map((d) => d.msg).filter(Boolean).join("；")
+      : null
+  if (status === 403) {
+    return detailText || "当前账号暂无访问权限，或需先前往 MDM Portal 修改密码后再试"
+  }
+  if (detailText) return detailText
+  if (axiosErr?.message && !axiosErr.message.startsWith("Request failed")) {
+    return axiosErr.message
+  }
+  return fallback
+}
+
 // ---------- 认证 ----------
 
 export interface LoginResult {
   access_token: string
-  [k: string]: unknown
+  user?: MdmUser
 }
 
 // 2026-09-04 起登录直接打 MDM（同源 /mdm/api/v1）：refresh Cookie 落在 MDM 路径下，后续静默续期统一处理。

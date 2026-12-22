@@ -12,4 +12,5 @@ RUN uv sync --no-dev
 COPY app/ app/
 
 ENV PYTHONPATH=/app
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+EXPOSE 8030
+CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8030"]

@@ -428,7 +428,7 @@ export default function CycleTimePage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {trendOption && <ReactECharts option={trendOption} style={{ height: 360 }} />}
+          {trendOption && <ReactECharts option={trendOption} notMerge={true} style={{ height: 360 }} />}
         </CardContent>
       </Card>
 
@@ -522,7 +522,7 @@ export default function CycleTimePage() {
                   <CardTitle className="text-sm font-medium text-gray-700">{title}</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <ReactECharts option={opt} style={{ height: 300 }} />
+                  <ReactECharts option={opt} notMerge={true} style={{ height: 300 }} />
                 </CardContent>
               </Card>
             )

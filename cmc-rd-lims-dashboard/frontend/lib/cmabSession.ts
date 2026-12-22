@@ -37,6 +37,7 @@ export interface MdmUser {
   roles: string[]
   permissions?: string[]
   must_change_password?: boolean
+  password_change_reason?: 'temporary' | 'expired' | null
 }
 
 export interface MdmLoginResult {

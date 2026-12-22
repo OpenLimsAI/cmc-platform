@@ -1,5 +1,18 @@
 # 变更记录
 
+## 2026-12-22 · 看板 P0 缺陷集中修复、观测日志与门户会话同步
+
+- **问题修复（对应全面体检报告第一阶段 P0）**
+  - 样本总览（`get_sample_list` / `samples/page.tsx`）：「未送样」改按请验日期 `request_dt` 筛选，「已完结」排除取消状态 `X`，新增批号 `batch_number` 模糊搜索，检测员列关联 `dim_employee` 展示姓名。
+  - 员工工时（`get_workload_kpi`）：缺失工时检测改查 `m.std_minutes IS NULL` 并排除 `X/U`，消除字典留空漏报与取消项误报。
+  - 图表防残影与导出：`monthly`、`cycle-time`、`tester` 页 `<ReactECharts>` 统一加 `notMerge={true}`；月度报表透视表新增 CSV 导出；导航栏新增「门户」返回入口。
+  - Admin 后台（`employees.py` / `methods.py` / `admin/page.tsx`）：补齐员工姓名必填与非负工时/正整数时限校验，支持显式清空工时/时限为 `NULL`；方法 Excel 导入新增 `target_days` 列支持，拦截非 `.xlsx` 文件并透传真实报错；方法表与员工表新增实时搜索框。
+  - 会话与错误提示：同步 `cmab-hub` 最新 `cmabSession.ts`（含 `password_change_reason`）；登录页拦截 `must_change_password` 并提示前往 `/mdm/` 改密码；新增 `formatApiError` 区分 `403` 权限提示，不再误报后端未启动。
+- **观测日志与健壮性**
+  - `main.py` 新增轻量请求与慢查询结构化日志中间件（`api_access`，记路径/参数键/耗时/状态码与 `>=500ms` 慢接口标记，无 PII、不落库）。
+  - `get_data_freshness` 增 `raw_db` 异常降级；`/api/v1/health` 异常返回 `503` 且隐藏底层异常堆栈；`get_method_monthly` 改范围连接消除 `TO_CHAR` 索引失效；修正 `backend/Dockerfile` 默认端口为 `8030` 并清理前端 3 条 ESLint 警告。
+- **同步起草数据治理方案**：针对 97 条 Oracle `Test Editing` 物理删项幽灵检项，产出 `cmc-schema-migrations` + `rd-lims-etl` 源端对账与软隔离方案待审批。
+
 ## 2026-12-22 · 检验员工作台 V1 评价体系上线实现
 
 - **依据与范围**　严格按 Antigravity 与 GPT 基于 Linux 生产快照（`run_id = 1815`、`as_of = 2026-12-22`）交叉验证后的最终收敛决议（见[统一规范](tester_evaluation_spec.md) §8）改造 `/dashboard/tester`。

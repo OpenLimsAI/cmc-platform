@@ -44,4 +44,45 @@ def test_freshness_scoped_to_lims_job():
 def test_inprogress_filter_keeps_null_status():
     """样品"检验中"筛选必须 COALESCE 保留状态为空的行，与"全部"分支口径一致。"""
     src = inspect.getsource(stats_service.get_sample_list)
-    assert "UPPER(COALESCE(status,'')) NOT IN ('X','U')" in src
+    assert "UPPER(COALESCE(s.status,'')) NOT IN ('X','U')" in src
+    # 未送样按请验时间筛选、已完结排除 X、支持批号搜索并显示检验员姓名
+    assert 's.request_dt' in src
+    assert "UPPER(COALESCE(s.status,'')) <> 'X'" in src
+    assert "s.batch_number ILIKE :project_search" in src
+    assert "COALESCE(e.employee_name, s.tester) AS tester" in src
+
+
+def test_workload_missing_methods_checks_null_std_minutes():
+    """员工工时缺失提示必须检查 m.std_minutes IS NULL 并排除取消/未到样，不能只查 m.method_code IS NULL。"""
+    src = inspect.getsource(stats_service.get_workload_kpi)
+    assert "WHERE m.std_minutes IS NULL" in src
+    assert "UPPER(COALESCE(v.sample_status,'')) NOT IN ('X','U')" in src
+    assert "UPPER(COALESCE(v.test_status,  '')) NOT IN ('X','U')" in src
+
+
+def test_method_monthly_uses_range_join_not_to_char():
+    """方法月报禁止对 test_authorised_dt 套 TO_CHAR 导致索引失效，须使用半开区间范围连接。"""
+    src = inspect.getsource(stats_service.get_method_monthly)
+    assert "v.test_authorised_dt >= mr.m_start" in src
+    assert "v.test_authorised_dt <  mr.m_end" in src
+    assert "TO_CHAR(v.test_authorised_dt" not in src
+
+
+def test_admin_pydantic_validation_and_nullable_clear():
+    """Admin 接口校验：员工姓名必填、工时不可为负、时限>=1、支持显式清空数值字段。"""
+    import pytest
+    from pydantic import ValidationError
+    from app.api.v1.admin.employees import EmployeeCreate
+    from app.api.v1.admin.methods import MethodCreate, MethodUpdate
+
+    with pytest.raises(ValidationError):
+        EmployeeCreate(employee_id="1001", employee_name="")
+    with pytest.raises(ValidationError):
+        MethodCreate(method_code="M1", std_minutes=-5)
+    with pytest.raises(ValidationError):
+        MethodCreate(method_code="M1", target_days=0)
+    # 显式传 None 时 model_fields_set 包含该字段，后端可真正清空为 NULL
+    upd = MethodUpdate(std_minutes=None, target_days=None)
+    assert "std_minutes" in upd.model_fields_set
+    assert "target_days" in upd.model_fields_set
+    assert upd.std_minutes is None and upd.target_days is None

@@ -3,7 +3,8 @@ export const dynamic = "force-dynamic"
 import { useState, useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
-import { fetchMethodMonthly, MethodMonthlyItem } from "@/lib/api"
+import { fetchMethodMonthly, formatApiError, MethodMonthlyItem } from "@/lib/api"
+import { downloadCSV } from "@/lib/utils"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import ReactECharts from "echarts-for-react"
 
@@ -42,7 +43,7 @@ export default function MonthlyPage() {
   const [metric, setMetric] = useState<Metric>("test_n")
   const [topN, setTopN] = useState(10)
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["method-monthly", trendMonths, groups],
     queryFn: () => fetchMethodMonthly({ months: trendMonths, groups: groups.length ? groups : undefined }),
   })
@@ -172,7 +173,7 @@ export default function MonthlyPage() {
       </Card>
 
       {isLoading && <p className="text-sm text-gray-400 py-8 text-center">加载中…</p>}
-      {isError && <p className="text-sm text-red-500 py-8 text-center">数据加载失败</p>}
+      {isError && <p className="text-sm text-red-500 py-8 text-center">{formatApiError(error)}</p>}
 
       {/* 堆叠柱状图 */}
       {chartOption && (
@@ -183,7 +184,7 @@ export default function MonthlyPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <ReactECharts option={chartOption} style={{ height: chartHeight }} />
+            <ReactECharts option={chartOption} notMerge={true} style={{ height: chartHeight }} />
           </CardContent>
         </Card>
       )}
@@ -192,9 +193,32 @@ export default function MonthlyPage() {
       {data && months.length > 0 && displayMethods.length > 0 && (
         <Card>
           <CardHeader className="pb-1">
-            <CardTitle className="text-sm font-medium text-gray-700">
-              明细透视表（前 {topN} 个方法 × 月份）
-            </CardTitle>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="text-sm font-medium text-gray-700">
+                明细透视表（前 {topN} 个方法 × 月份）
+              </CardTitle>
+              <button
+                onClick={() =>
+                  downloadCSV(
+                    displayMethods.map((method) => {
+                      const row = methodMap.get(method)!
+                      const total = [...row.values()].reduce((s, v) => s + v, 0)
+                      const obj: Record<string, string | number> = { 方法名称: method }
+                      for (const ym of months) {
+                        const v = row.get(ym) ?? 0
+                        obj[ym] = metric === "std_hours" ? Number(v.toFixed(1)) : v
+                      }
+                      obj["合计"] = metric === "std_hours" ? Number(total.toFixed(1)) : total
+                      return obj
+                    }),
+                    `method_monthly_${metric}_${trendMonths}m.csv`
+                  )
+                }
+                className="text-xs text-indigo-600 hover:text-indigo-800 border border-indigo-200 rounded px-2 py-0.5 transition-colors"
+              >
+                导出 CSV
+              </button>
+            </div>
           </CardHeader>
           <CardContent className="px-0 pb-4">
             <div className="overflow-x-auto">

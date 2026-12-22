@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
-import { fetchSampleList, SampleListItem } from "@/lib/api"
+import { fetchSampleList, formatApiError, SampleListItem } from "@/lib/api"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import dayjs from "dayjs"
 
@@ -50,7 +50,7 @@ export default function SamplesPage() {
     setPage(1)
   }
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["sample-list", startDate, endDate, groups, statusFilter, projectSearch, page, pageSize],
     queryFn: () =>
       fetchSampleList({
@@ -81,7 +81,7 @@ export default function SamplesPage() {
       <div>
         <h1 className="text-xl font-semibold text-gray-900">样本总览</h1>
         <p className="text-sm text-gray-500 mt-1">
-          到样区间：{startDate} ~ {endDate}
+          {statusFilter === "unsubmitted" ? "请验区间" : "到样区间"}：{startDate} ~ {endDate}
           {groups.length > 0 && <span className="ml-2 text-blue-600">· 已筛选 {groups.join("、")}</span>}
         </p>
       </div>
@@ -112,7 +112,7 @@ export default function SamplesPage() {
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                placeholder="搜索项目编号 / 样品编号"
+                placeholder="搜索项目编号 / 样品编号 / 批号"
                 className="border rounded px-2.5 py-1 text-xs text-gray-700 w-52 focus:outline-none focus:ring-1 focus:ring-blue-400"
               />
               <button
@@ -164,7 +164,7 @@ export default function SamplesPage() {
         </CardHeader>
         <CardContent className="px-0 pb-4">
           {isLoading && <p className="text-sm text-gray-400 py-8 text-center">加载中…</p>}
-          {isError && <p className="text-sm text-red-500 py-8 text-center">数据加载失败</p>}
+          {isError && <p className="text-sm text-red-500 py-8 text-center">{formatApiError(error)}</p>}
           {data && (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
