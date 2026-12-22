@@ -505,7 +505,7 @@ export interface MethodMonthlyResponse {
 export const fetchMethodMonthly = (params: { months?: number; groups?: string[] }) =>
   api.get<MethodMonthlyResponse>("/api/v1/lims/stats/method-monthly", { params }).then((r) => r.data)
 
-// ---------- 检验员工作台（docs/tester_workbench.md） ----------
+// ---------- 检验员工作台（V1 评价体系，docs/tester_evaluation_spec.md & docs/tester_workbench.md） ----------
 
 export interface TesterOption {
   employee_id: string
@@ -514,21 +514,67 @@ export interface TesterOption {
   pending_n: number
 }
 
+export interface MissingStdMethodItem {
+  method_code: string
+  method_name: string
+  count: number
+}
+
 export interface TesterSummary {
   tester: string
   employee_name: string | null
   as_of: string
   default_target: number
   soon_days: number
+  // 主卡片 1：在手任务（本人待检 vs 待授权拆分）
   pending_n: number
+  pending_std_hours: number
+  inprogress_n: number
+  inprogress_std_hours: number
+  inprogress_over_target_n: number
+  inprogress_due_soon_n: number
+  unauthorized_n: number
+  unauthorized_std_hours: number
+  unauthorized_over_target_n: number
   over_target_n: number
   due_soon_n: number
-  unauthorized_n: number
   oldest_received_dt: string | null
+  // 主卡片 2：本月完成标准工时（按检毕日）
   month_completed_n: number
   month_std_hours: number
-  month_avg_cycle_days: number | null
   prev_month_completed_n: number
+  prev_month_std_hours: number
+  missing_std_n: number
+  missing_std_pct: number
+  missing_std_alert: boolean
+  missing_std_methods: MissingStdMethodItem[]
+  // 主卡片 3：日均标准工时
+  elapsed_workdays: number
+  month_daily_std_hours: number | null
+  prev_month_workdays: number
+  prev_month_daily_std_hours: number | null
+  // 主卡片 4：个人检验速度分位（方案 B）
+  speed_percentile_median: number | null
+  prev_speed_percentile_median: number | null
+  speed_valid_n: number
+  speed_valid_hours: number
+  speed_is_small_sample: boolean
+  speed_low_hist_n: number
+  speed_fallback_12m_n: number
+  actual_cycle_median_days: number | null
+  // 辅助指标 1：检验周期 P90 及慢件数
+  cycle_p90_days: number | null
+  slow_test_n: number
+  // 辅助指标 2：任务消化率
+  digestion_rate: number | null
+  digestion_open_hours: number
+  digestion_new_hours: number
+  digestion_done_hours: number
+  digestion_outside_hours: number
+  last3_assigned_pct: number
+  last3_spike_alert: boolean
+  // 向后兼容字段
+  month_avg_cycle_days: number | null
   prev_month_avg_cycle_days: number | null
 }
 
@@ -541,12 +587,14 @@ export interface TesterTaskItem {
   group_id: string | null
   method_code: string | null
   method_name: string | null
+  std_minutes: number | null
   sample_received_dt: string | null
   assigned_dt: string | null
   test_completed_dt: string | null
   test_status: string | null
   bucket: "inprogress" | "unauthorized"
   elapsed_biz_days: number
+  assigned_biz_days: number | null
   target_days: number
   target_is_default: boolean
   remaining_biz_days: number
@@ -564,6 +612,11 @@ export interface TesterMonthlyItem {
   ym: string
   completed_n: number
   std_hours: number
+  workdays: number
+  daily_std_hours: number | null
+  speed_percentile_median: number | null
+  speed_is_small_sample: boolean
+  cycle_p90_days: number | null
   avg_cycle_days: number | null
 }
 
@@ -589,5 +642,5 @@ export const fetchTesterSummary = (params: TesterQueryParams) =>
 export const fetchTesterTasks = (params: TesterQueryParams) =>
   api.get<TesterTasksResponse>("/api/v1/lims/tester/tasks", { params }).then((r) => r.data)
 
-export const fetchTesterMonthly = (params: { tester: string; months?: number }) =>
+export const fetchTesterMonthly = (params: { tester: string; months?: number; as_of?: string }) =>
   api.get<TesterMonthlyResponse>("/api/v1/lims/tester/monthly", { params }).then((r) => r.data)

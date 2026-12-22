@@ -21,7 +21,7 @@ from app.services.lims.tester_service import (
 router = APIRouter()
 
 
-@router.get("/lims/tester/list", response_model=list[TesterOption], summary="检验员名单（有在手或近 12 月有完成）")
+@router.get("/lims/tester/list", response_model=list[TesterOption], summary="检验员名单（有在手或近 12 月有检毕）")
 async def tester_list(
     groups: list[str] | None = Query(default=None, description="检验组过滤（按检项 group_id）"),
     db: AsyncSession = Depends(get_analytics_db),
@@ -29,10 +29,10 @@ async def tester_list(
     return await list_testers(db, groups=groups)
 
 
-@router.get("/lims/tester/summary", response_model=TesterSummaryResponse, summary="检验员汇总卡：在手/超时限/即将超时限/本月产出")
+@router.get("/lims/tester/summary", response_model=TesterSummaryResponse, summary="检验员汇总卡：在手/完成工时/日均工时/速度分位/周期P90/任务消化率")
 async def tester_summary(
     tester: str = Query(..., min_length=1, description="工号（= v_test_task_monitor.tester）"),
-    as_of: date = Query(default=None, description="基准日，默认今天"),
+    as_of: date = Query(default=None, description="基准日，默认今天；传入历史月末可复盘该月完整统计"),
     default_target: int = Query(default=14, ge=1, description="方法无 target_days 时的默认时限（工作日）"),
     soon_days: int = Query(default=2, ge=0, description="剩余工作日 ≤ 此值算「即将超时限」"),
     db: AsyncSession = Depends(get_analytics_db),
@@ -55,11 +55,12 @@ async def tester_tasks(
     return {"tester": tester, "as_of": target, "items": items}
 
 
-@router.get("/lims/tester/monthly", response_model=TesterMonthlyResponse, summary="检验员近 N 月完成趋势")
+@router.get("/lims/tester/monthly", response_model=TesterMonthlyResponse, summary="检验员近 N 月检毕趋势（按检毕日归属）")
 async def tester_monthly(
     tester: str = Query(..., min_length=1),
     months: int = Query(default=6, ge=1, le=24),
+    as_of: date = Query(default=None, description="截止基准日，默认今天"),
     db: AsyncSession = Depends(get_analytics_db),
 ):
-    items = await get_tester_monthly(db, tester=tester, months=months)
+    items = await get_tester_monthly(db, tester=tester, months=months, as_of=as_of)
     return {"tester": tester, "months": months, "items": items}
