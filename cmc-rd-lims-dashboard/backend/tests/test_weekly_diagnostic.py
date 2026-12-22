@@ -87,3 +87,12 @@ def test_small_group_privacy_suppresses_below_five():
     visible = wd.apply_small_group_privacy(5, {"total_completed_tests": 100})
     assert visible["small_group_suppressed"] is False
     assert visible["total_completed_tests"] == 100
+
+
+def test_weekly_diagnostic_uses_real_mart_view_and_read_only_session():
+    src = _SCRIPT_PATH.read_text(encoding="utf-8")
+    assert "mart.v_test_task_monitor" in src
+    assert "mart.v_test_detail" not in src
+    assert "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY" in src
+    assert 'sp["speed_fallback_12m_n"]' in src
+    assert 'sp["actual_cycle_median_days"]' in src

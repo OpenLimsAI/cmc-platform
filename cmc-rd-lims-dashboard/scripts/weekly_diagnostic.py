@@ -477,9 +477,9 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
         # 近 90 天工时缺失方法 TOP 10
         missing_rows = await aconn.fetch("""
             SELECT v.method_code,
-                   COALESCE(v.method_name, v.method_code) AS method_name,
+                   COALESCE(m.method_name, v.method_name, v.method_code) AS method_name,
                    COUNT(*) AS completed_tests_90d
-            FROM mart.v_test_detail v
+            FROM mart.v_test_task_monitor v
             LEFT JOIN mart.dim_method m ON m.method_code = v.method_code
             WHERE v.group_id = $1
               AND v.test_completed_dt >= ($2::date - INTERVAL '90 days')
@@ -487,7 +487,7 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
               AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X','U')
               AND UPPER(COALESCE(v.test_status,   '')) NOT IN ('X','U')
               AND (m.std_minutes IS NULL OR m.std_minutes <= 0)
-            GROUP BY v.method_code, COALESCE(v.method_name, v.method_code)
+            GROUP BY v.method_code, COALESCE(m.method_name, v.method_name, v.method_code)
             ORDER BY completed_tests_90d DESC
             LIMIT 10;
         """, group_id, as_of)
@@ -505,7 +505,7 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
                     COUNT(*) AS completed_tests,
                     ROUND(COALESCE(SUM(CASE WHEN m.std_minutes > 0 THEN m.std_minutes ELSE 0 END), 0)::numeric / 60.0, 2)::float8 AS std_hours,
                     COUNT(*) FILTER (WHERE m.std_minutes IS NULL OR m.std_minutes <= 0) AS missing_hours_tests
-                FROM mart.v_test_detail v
+                FROM mart.v_test_task_monitor v
                 LEFT JOIN mart.dim_method m ON m.method_code = v.method_code
                 WHERE v.group_id = $1
                   AND v.test_completed_dt >= $2::date
@@ -551,10 +551,11 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
                    TO_CHAR(v.test_completed_dt, 'YYYY-MM') AS ym,
                    GREATEST(0, mart.fn_biz_days(v.assigned_dt::date, v.test_completed_dt::date))::int AS bd_ac,
                    COUNT(*)::int AS cnt
-            FROM mart.v_test_detail v
+            FROM mart.v_test_task_monitor v
             WHERE v.group_id = $1
               AND v.assigned_dt IS NOT NULL
               AND v.test_completed_dt IS NOT NULL
+              AND v.test_completed_dt::date >= v.assigned_dt::date
               AND v.test_completed_dt >= $2::date
               AND v.test_completed_dt <  ($3::date + INTERVAL '1 day')
               AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X','U')
@@ -572,10 +573,10 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
                        v.method_code,
                        TRIM(COALESCE(v.tester, '')) AS tester,
                        CASE WHEN m.std_minutes IS NOT NULL THEN m.std_minutes::float8 ELSE NULL END AS std_minutes,
-                       CASE WHEN v.assigned_dt IS NOT NULL
+                       CASE WHEN v.assigned_dt IS NOT NULL AND v.test_completed_dt::date >= v.assigned_dt::date
                             THEN GREATEST(0, mart.fn_biz_days(v.assigned_dt::date, v.test_completed_dt::date))::int
                             ELSE NULL END AS bd_ac
-                FROM mart.v_test_detail v
+                FROM mart.v_test_task_monitor v
                 LEFT JOIN mart.dim_method m ON m.method_code = v.method_code
                 WHERE v.group_id = $1
                   AND v.test_completed_dt >= $2::date
@@ -593,7 +594,7 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
             sp = compute_period_speed_and_cycle(row_dicts, hist_by_key_ym, eval_month)
             speed_valid_n = sp["speed_valid_n"]
             speed_valid_cov_pct = round(speed_valid_n * 100.0 / total_n, 1) if total_n else 0.0
-            fb_12m_pct = round(sp["fallback_12m_n"] * 100.0 / speed_valid_n, 1) if speed_valid_n else 0.0
+            fb_12m_pct = round(sp["speed_fallback_12m_n"] * 100.0 / speed_valid_n, 1) if speed_valid_n else 0.0
 
             # 计算低可信历史工时占比与最大单方法工时权重
             method_hrs: Counter[str] = Counter()
@@ -603,7 +604,6 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
             max_method_pct = round(max(method_hrs.values()) * 100.0 / total_hrs, 1) if (method_hrs and total_hrs > 0) else 0.0
 
             # 低可信历史 (<10条) 覆盖工时占比
-            from app.services.lims.tester_service import select_method_history
             low_hist_hrs = 0.0
             valid_hrs = 0.0
             for r in row_dicts:
@@ -631,7 +631,7 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
                     "max_single_method_hours_pct": max_method_pct,
                     "slow_test_n": sp["slow_test_n"],
                     "speed_percentile_median": sp["speed_percentile_median"],
-                    "cycle_median_days": sp["cycle_median_days"],
+                    "cycle_median_days": sp["actual_cycle_median_days"],
                     "cycle_p90_days": sp["cycle_p90_days"],
                 },
             )
@@ -646,7 +646,7 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
             WITH open_tests AS (
                 SELECT v.test_id, v.assigned_dt, v.test_completed_dt, v.sample_received_dt,
                        COALESCE(m.target_days, 14) AS target_days
-                FROM mart.v_test_detail v
+                FROM mart.v_test_task_monitor v
                 LEFT JOIN mart.dim_method m ON m.method_code = v.method_code
                 WHERE v.group_id = $1
                   AND v.sample_received_dt < ($2::date + INTERVAL '1 day')
@@ -683,7 +683,7 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
                 COUNT(*) FILTER (
                     WHERE mart.fn_biz_days(v.sample_received_dt::date, v.assigned_dt::date) > COALESCE(m.target_days, 14)
                 ) AS already_overdue_at_assign_n
-            FROM mart.v_test_detail v
+            FROM mart.v_test_task_monitor v
             LEFT JOIN mart.dim_method m ON m.method_code = v.method_code
             WHERE v.group_id = $1
               AND v.assigned_dt >= ($2::date - INTERVAL '29 days')
@@ -711,7 +711,7 @@ async def run_diagnostic(group_id: str, as_of: date, reports_root: Path, telemet
             SELECT TRIM(COALESCE(v.tester, '')) AS tester,
                    v.method_code,
                    v.test_completed_dt
-            FROM mart.v_test_detail v
+            FROM mart.v_test_task_monitor v
             WHERE v.group_id = $1
               AND v.test_completed_dt >= ($2::date - INTERVAL '29 days')
               AND v.test_completed_dt <  ($2::date + INTERVAL '1 day')
