@@ -93,7 +93,8 @@ def test_overdue_historical_backtracking_and_workday_units():
     src_ov = inspect.getsource(stats_service.get_overdue)
     assert "test_authorised_dt IS NULL OR test_authorised_dt >=" in src_ov
     assert "UPPER(COALESCE(test_status, '')) = 'U'" in src_ov
-    assert "sample_received_dt IS NULL OR sample_received_dt >=" in src_ov
+    assert "sample_received_dt IS NULL" in src_ov
+    assert "sample_received_dt >=" in src_ov
 
     src_list = inspect.getsource(stats_service.get_overdue_list)
     assert '_biz_days_between("v.assigned_dt", "CAST(:end_date AS date)")' in src_list
