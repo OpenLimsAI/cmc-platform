@@ -2,16 +2,17 @@ import io
 import zipfile
 
 import openpyxl
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.admin.auth import verify_admin
 from app.core.auth import CurrentUser
-from app.core.database import get_mdm_db
+from app.core.database import get_analytics_db, get_mdm_db
 from app.models.mdm.masters import MethodMaster as DimMethod
+from app.services.lims.stats_service import _group_clause
 
 router = APIRouter()
 
@@ -34,6 +35,161 @@ class MethodUpdate(BaseModel):
     method_name: str | None = None
     std_minutes: float | None = Field(default=None, ge=0)
     target_days: int | None = Field(default=None, ge=1)
+
+
+class DiscoveredMethodItem(BaseModel):
+    method_code: str
+    method_name: str
+    tests_n: int
+    groups: list[str]
+    last_received_dt: str | None
+
+
+class BatchImportMethodItem(BaseModel):
+    method_code: str = Field(..., min_length=1)
+    method_name: str | None = None
+    std_minutes: float | None = Field(default=None, ge=0)
+    target_days: int | None = Field(default=None, ge=1)
+
+
+class BatchImportRequest(BaseModel):
+    items: list[BatchImportMethodItem] = Field(..., min_length=1, max_length=200)
+
+
+class BatchImportResponse(BaseModel):
+    imported: int
+    skipped: int
+    items: list[MethodItem]
+
+
+@router.get("/discover", response_model=list[DiscoveredMethodItem], dependencies=[Depends(verify_admin)])
+async def discover_uncatalogued_methods(
+    days: int = Query(90, ge=7, le=1095, description="回溯天数（按收样日期），默认 90 天"),
+    groups: list[str] | None = Query(None, description="按检验组过滤（为空查全部）"),
+    db: AsyncSession = Depends(get_analytics_db),
+):
+    """
+    只读发现 LIMS 近期已使用但尚未录入 dim.method_master（或已软删除）的检验方法，
+    按使用次数降序返回，供管理员在后台按需勾选一键加入，不自动灌入历史废弃方法。
+    """
+    group_sql, _ = _group_clause(groups)
+    sql = text(f"""
+        SELECT
+            TRIM(v.method_code) AS method_code,
+            COALESCE(MAX(NULLIF(TRIM(v.method_name), '')), '') AS method_name,
+            COUNT(*)::int AS tests_n,
+            COALESCE(
+                ARRAY_AGG(DISTINCT TRIM(v.group_id) ORDER BY TRIM(v.group_id))
+                    FILTER (WHERE v.group_id IS NOT NULL AND TRIM(v.group_id) <> ''),
+                ARRAY[]::text[]
+            ) AS groups,
+            TO_CHAR(MAX(v.sample_received_dt)::date, 'YYYY-MM-DD') AS last_received_dt
+        FROM mart.v_test_task_monitor v
+        WHERE v.method_code IS NOT NULL
+          AND TRIM(v.method_code) <> ''
+          AND v.sample_received_dt >= (CURRENT_DATE - make_interval(days => :days))
+          AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X', 'U')
+          AND UPPER(COALESCE(v.test_status,   '')) NOT IN ('X', 'U')
+          AND NOT EXISTS (
+              SELECT 1 FROM mart.dim_method m
+              WHERE m.method_code = TRIM(v.method_code)
+          )
+          AND {group_sql}
+        GROUP BY TRIM(v.method_code)
+        ORDER BY tests_n DESC, MAX(v.sample_received_dt) DESC
+        LIMIT 100
+    """)
+    rows = (await db.execute(sql, {"days": days})).mappings().all()
+    return [
+        DiscoveredMethodItem(
+            method_code=r["method_code"],
+            method_name=r["method_name"] or "",
+            tests_n=int(r["tests_n"]),
+            groups=list(r["groups"] or []),
+            last_received_dt=r["last_received_dt"],
+        )
+        for r in rows
+    ]
+
+
+@router.post("/batch-import", response_model=BatchImportResponse)
+async def batch_import_methods(
+    body: BatchImportRequest,
+    db: AsyncSession = Depends(get_mdm_db),
+    user: CurrentUser = Depends(verify_admin),
+):
+    """
+    按管理员勾选批量加入未入库方法：
+    - 只增不删；
+    - 对已存在且未删除的方法直接跳过（绝不覆盖人工维护过的名称、工时、时限）；
+    - 对曾软删除的方法自动恢复并补齐名称。
+    """
+    codes = []
+    seen = set()
+    deduped: list[BatchImportMethodItem] = []
+    for item in body.items:
+        code = item.method_code.strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        codes.append(code)
+        deduped.append(item)
+    if not codes:
+        raise HTTPException(status_code=422, detail="请至少选择一个有效的方法编码")
+
+    existing_rows = (
+        await db.execute(select(DimMethod).where(DimMethod.method_code.in_(codes)))
+    ).scalars().all()
+    existing_map = {r.method_code: r for r in existing_rows}
+
+    created_or_restored: list[DimMethod] = []
+    skipped = 0
+    for item in deduped:
+        code = item.method_code.strip()
+        name = (item.method_name or "").strip() or code
+        row = existing_map.get(code)
+        if row is not None:
+            if row.deleted_at is None:
+                skipped += 1
+                continue
+            row.method_name = name or row.method_name
+            if item.std_minutes is not None:
+                row.std_minutes = item.std_minutes
+            if item.target_days is not None:
+                row.target_days = item.target_days
+            row.deleted_at = None
+            row.deleted_by = None
+            row.updated_by = user.username
+            created_or_restored.append(row)
+        else:
+            row = DimMethod(
+                method_code=code,
+                method_name=name,
+                std_minutes=item.std_minutes,
+                target_days=item.target_days,
+                created_by=user.username,
+                updated_by=user.username,
+            )
+            db.add(row)
+            created_or_restored.append(row)
+
+    await db.commit()
+    for row in created_or_restored:
+        await db.refresh(row)
+
+    return BatchImportResponse(
+        imported=len(created_or_restored),
+        skipped=skipped,
+        items=[
+            MethodItem(
+                method_code=r.method_code,
+                method_name=r.method_name,
+                std_minutes=r.std_minutes,
+                target_days=r.target_days,
+            )
+            for r in created_or_restored
+        ],
+    )
 
 
 @router.get("", response_model=list[MethodItem], dependencies=[Depends(verify_admin)])

@@ -1,13 +1,14 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import api, { formatApiError, logout } from "@/lib/api"
+import api, { fetchGroups, formatApiError, logout } from "@/lib/api"
 import { getToken, getUser, isAdmin, withBase, type AuthUser } from "@/lib/auth"
 import { Button } from "@/components/ui/button"
-import { Pencil, Check, X, Upload, Plus } from "lucide-react"
+import { Pencil, Check, X, Upload, Plus, Sparkles, ChevronDown, ChevronUp } from "lucide-react"
 
 // ---------- types ----------
 interface MethodItem { method_code: string; method_name: string | null; std_minutes: number | null; target_days: number | null }
+interface DiscoveredMethodItem { method_code: string; method_name: string; tests_n: number; groups: string[]; last_received_dt: string | null }
 interface EmployeeItem { employee_id: string; employee_name: string | null; department: string | null }
 
 // --- inline-editable cell ---
@@ -120,6 +121,18 @@ function MethodsTab() {
   const [saveError, setSaveError] = useState("")
   const [loadError, setLoadError] = useState<string | null>(null)
 
+  // LIMS 未入库方法按需发现 + 勾选一键加入
+  const [discoverOpen, setDiscoverOpen] = useState(false)
+  const [discoverDays, setDiscoverDays] = useState<number>(90)
+  const [discoverGroup, setDiscoverGroup] = useState<string>("TT7")
+  const [groupOptions, setGroupOptions] = useState<string[]>([])
+  const [discovered, setDiscovered] = useState<DiscoveredMethodItem[]>([])
+  const [discoverLoading, setDiscoverLoading] = useState(true)
+  const [discoverError, setDiscoverError] = useState<string | null>(null)
+  const [selectedCodes, setSelectedCodes] = useState<Set<string>>(new Set())
+  const [importing, setImporting] = useState(false)
+  const [importNotice, setImportNotice] = useState<string | null>(null)
+
   const load = async () => {
     setLoading(true)
     setLoadError(null)
@@ -136,6 +149,90 @@ function MethodsTab() {
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉取数据的标准写法，loading 初值已是 true
   useEffect(() => { load() }, [])
+  useEffect(() => {
+    fetchGroups().then((list) => setGroupOptions(list)).catch(() => {})
+  }, [])
+  useEffect(() => {
+    let cancelled = false
+    const params: { days: number; groups?: string[] } = { days: discoverDays }
+    if (discoverGroup) params.groups = [discoverGroup]
+    api
+      .get<DiscoveredMethodItem[]>("/api/v1/admin/methods/discover", { params })
+      .then(({ data }) => {
+        if (cancelled) return
+        setDiscovered(data)
+        setSelectedCodes(new Set())
+        setDiscoverError(null)
+        setDiscoverLoading(false)
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setDiscoverError(formatApiError(e, "获取未入库方法失败"))
+        setDiscoverLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [discoverDays, discoverGroup])
+
+  const toggleSelect = (code: string) => {
+    setSelectedCodes((prev) => {
+      const next = new Set(prev)
+      if (next.has(code)) next.delete(code)
+      else next.add(code)
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    if (selectedCodes.size === discovered.length) {
+      setSelectedCodes(new Set())
+    } else {
+      setSelectedCodes(new Set(discovered.map((d) => d.method_code)))
+    }
+  }
+
+  const batchImportSelected = async () => {
+    const picked = discovered.filter((d) => selectedCodes.has(d.method_code))
+    if (!picked.length) return
+    setImporting(true)
+    setImportNotice(null)
+    try {
+      const { data } = await api.post<{ imported: number; skipped: number; items: MethodItem[] }>(
+        "/api/v1/admin/methods/batch-import",
+        {
+          items: picked.map((p) => ({
+            method_code: p.method_code,
+            method_name: p.method_name || p.method_code,
+          })),
+        }
+      )
+      setRows((prev) => {
+        const existing = new Set(prev.map((r) => r.method_code))
+        const added = data.items.filter((i) => !existing.has(i.method_code))
+        return [...added, ...prev]
+      })
+      const importedSet = new Set(picked.map((p) => p.method_code))
+      setDiscovered((prev) => prev.filter((d) => !importedSet.has(d.method_code)))
+      setSelectedCodes(new Set())
+      setImportNotice(`已成功加入 ${data.imported} 个方法（新加入项已置顶在下方表格，可直接点击填写标准工时）`)
+    } catch (e) {
+      setImportNotice(formatApiError(e, "批量加入失败"))
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const prefillNewFromDiscovered = (item: DiscoveredMethodItem) => {
+    setAdding(true)
+    setSaveError("")
+    setNewRow({
+      method_code: item.method_code,
+      method_name: item.method_name || item.method_code,
+      std_minutes: "",
+      target_days: "",
+    })
+  }
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -170,6 +267,7 @@ function MethodsTab() {
         target_days: newRow.target_days ? parseInt(newRow.target_days) : null,
       })
       setRows((prev) => [data, ...prev])
+      setDiscovered((prev) => prev.filter((d) => d.method_code !== data.method_code))
       setAdding(false)
       setNewRow({ method_code: "", method_name: "", std_minutes: "", target_days: "" })
     } catch (e: unknown) {
@@ -180,6 +278,136 @@ function MethodsTab() {
 
   return (
     <div className="space-y-3">
+      {/* 发现 LIMS 未入库方法：按检验组与时间窗按需筛选，支持勾选批量加入或单条填入新增 */}
+      <div className="rounded-lg border border-amber-200 bg-amber-50/50 px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setDiscoverOpen((o) => !o)}
+            className="flex items-center gap-2 text-xs font-medium text-amber-900 hover:text-amber-700"
+          >
+            <Sparkles size={14} className="text-amber-600" />
+            <span>
+              发现 LIMS 未入库方法：
+              {discoverLoading
+                ? "检查中…"
+                : `${discoverGroup || "全部检验组"} · 近 ${discoverDays === 730 ? "2 年(2025至今)" : `${discoverDays} 天`} 共 ${discovered.length} 个`}
+            </span>
+            {discoverOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              value={discoverGroup}
+              onChange={(e) => { setDiscoverLoading(true); setDiscoverGroup(e.target.value) }}
+              className="border border-amber-200 rounded bg-white px-2 py-0.5 text-xs text-gray-700"
+              aria-label="筛选未入库方法的检验组"
+            >
+              <option value="">全部检验组</option>
+              {!groupOptions.includes("TT7") && <option value="TT7">TT7</option>}
+              {groupOptions.map((g) => (
+                <option key={g} value={g}>{g}</option>
+              ))}
+            </select>
+            <select
+              value={discoverDays}
+              onChange={(e) => { setDiscoverLoading(true); setDiscoverDays(Number(e.target.value)) }}
+              className="border border-amber-200 rounded bg-white px-2 py-0.5 text-xs text-gray-700"
+              aria-label="筛选未入库方法的时间范围"
+            >
+              <option value={90}>近 90 天</option>
+              <option value={365}>近 1 年</option>
+              <option value={730}>2025 至今</option>
+            </select>
+            {!discoverOpen && discovered.length > 0 && (
+              <Button size="sm" variant="outline" className="h-6 px-2 text-xs bg-white" onClick={() => setDiscoverOpen(true)}>
+                查看并选择加入
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {importNotice && (
+          <p className="mt-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1">
+            {importNotice}
+          </p>
+        )}
+
+        {discoverOpen && (
+          <div className="mt-3 space-y-2">
+            {discoverError ? (
+              <p className="text-xs text-red-500">{discoverError}</p>
+            ) : discovered.length === 0 ? (
+              <p className="text-xs text-gray-500 py-2">当前筛选条件下没有未入库的 LIMS 检验方法。</p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-800">
+                    按使用次数降序排列；勾选需要的项目点击「一键加入所选」，或点单行「填入新增」顺手填工时。
+                  </span>
+                  <Button
+                    size="sm"
+                    disabled={selectedCodes.size === 0 || importing}
+                    onClick={batchImportSelected}
+                    className="h-7 px-3 text-xs"
+                  >
+                    {importing ? "加入中…" : `一键加入所选 (${selectedCodes.size})`}
+                  </Button>
+                </div>
+                <div className="max-h-64 overflow-auto rounded border border-amber-200 bg-white">
+                  <table className="w-full text-xs">
+                    <thead className="bg-amber-50/70 text-gray-600 sticky top-0">
+                      <tr>
+                        <th className="px-2.5 py-1.5 w-8 text-center">
+                          <input
+                            type="checkbox"
+                            checked={discovered.length > 0 && selectedCodes.size === discovered.length}
+                            onChange={toggleSelectAll}
+                            aria-label="全选未入库方法"
+                          />
+                        </th>
+                        <th className="px-2.5 py-1.5 text-left w-32">方法编码</th>
+                        <th className="px-2.5 py-1.5 text-left">LIMS 方法名称</th>
+                        <th className="px-2.5 py-1.5 text-right w-20">检项数</th>
+                        <th className="px-2.5 py-1.5 text-left w-24">检验组</th>
+                        <th className="px-2.5 py-1.5 text-left w-24">最近收样</th>
+                        <th className="px-2.5 py-1.5 text-right w-24">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {discovered.map((d) => (
+                        <tr key={d.method_code} className="hover:bg-amber-50/40">
+                          <td className="px-2.5 py-1.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={selectedCodes.has(d.method_code)}
+                              onChange={() => toggleSelect(d.method_code)}
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5 font-mono text-gray-800">{d.method_code}</td>
+                          <td className="px-2.5 py-1.5 text-gray-700">{d.method_name || <span className="text-gray-300">（LIMS 名称为空）</span>}</td>
+                          <td className="px-2.5 py-1.5 text-right tabular-nums font-medium text-amber-800">{d.tests_n}</td>
+                          <td className="px-2.5 py-1.5 text-gray-500">{d.groups.join(", ") || "—"}</td>
+                          <td className="px-2.5 py-1.5 text-gray-500 tabular-nums">{d.last_received_dt ?? "—"}</td>
+                          <td className="px-2.5 py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => prefillNewFromDiscovered(d)}
+                              className="text-indigo-600 hover:text-indigo-800 font-medium"
+                            >
+                              填入新增
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="flex flex-wrap justify-between items-center gap-2">
         <div className="flex items-center gap-3">
           <p className="text-sm text-gray-500">
