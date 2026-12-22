@@ -1,8 +1,9 @@
 import io
+import zipfile
 
 import openpyxl
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,8 +23,8 @@ class EmployeeItem(BaseModel):
 
 
 class EmployeeCreate(BaseModel):
-    employee_id: str
-    employee_name: str | None = None
+    employee_id: str = Field(..., min_length=1)
+    employee_name: str = Field(..., min_length=1)
     department: str | None = None
 
 
@@ -52,23 +53,27 @@ async def create_employee(
     db: AsyncSession = Depends(get_mdm_db),
     user: CurrentUser = Depends(verify_admin),
 ):
-    existing = await db.execute(select(DimEmployee).where(DimEmployee.employee_id == body.employee_id))
+    emp_id = body.employee_id.strip()
+    emp_name = body.employee_name.strip()
+    if not emp_id or not emp_name:
+        raise HTTPException(status_code=422, detail="员工 ID 和姓名不能为空")
+    existing = await db.execute(select(DimEmployee).where(DimEmployee.employee_id == emp_id))
     row = existing.scalar_one_or_none()
     if row is not None:
         if row.deleted_at is None:
             raise HTTPException(status_code=409, detail="该员工 ID 已存在")
         # 已软删除：复活并覆盖名称 / 部门
-        row.employee_name = body.employee_name or row.employee_name
+        row.employee_name = emp_name
         if body.department is not None:
-            row.department = body.department
+            row.department = body.department.strip() or row.department
         row.deleted_at = None
         row.deleted_by = None
         row.updated_by = user.username
     else:
         row = DimEmployee(
-            employee_id=body.employee_id,
-            employee_name=body.employee_name,
-            department=body.department or "药学及技术转移部",
+            employee_id=emp_id,
+            employee_name=emp_name,
+            department=(body.department.strip() if body.department else None) or "药学及技术转移部",
             created_by=user.username,
             updated_by=user.username,
         )
@@ -92,10 +97,12 @@ async def update_employee(
     row = result.scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="未找到该员工")
-    if body.employee_name is not None:
-        row.employee_name = body.employee_name
-    if body.department is not None:
-        row.department = body.department
+    if "employee_name" in body.model_fields_set:
+        if not body.employee_name or not body.employee_name.strip():
+            raise HTTPException(status_code=422, detail="员工姓名不能为空")
+        row.employee_name = body.employee_name.strip()
+    if "department" in body.model_fields_set:
+        row.department = body.department.strip() if body.department else None
     row.updated_by = user.username
     await db.commit()
     await db.refresh(row)
@@ -108,8 +115,13 @@ async def upload_employees(
     db: AsyncSession = Depends(get_mdm_db),
     user: CurrentUser = Depends(verify_admin),
 ):
+    if file.filename and not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="仅支持 .xlsx 格式的 Excel 文件，请另存为 .xlsx 后重试")
     content = await file.read()
-    wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
+    except (zipfile.BadZipFile, OSError, ValueError):
+        raise HTTPException(status_code=400, detail="Excel 文件无法解析，请确认是有效的 .xlsx 文件")
 
     sheet_name = "testers" if "testers" in wb.sheetnames else wb.sheetnames[0]
     ws = wb[sheet_name]

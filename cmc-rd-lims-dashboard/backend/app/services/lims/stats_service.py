@@ -4,11 +4,12 @@ from datetime import date
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import logger
 from app.models.lims.views import TestTaskMonitor
 
 
 async def get_health_stats(db: AsyncSession) -> dict:
-    """检查数据库连通性，并返回 v_test_task_monitor 的行数"""
+    """检查数据库连通性，并返回 v_test_task_monitor 的行数（对外隐藏底层异常细节）"""
     try:
         result = await db.execute(
             select(func.count()).select_from(TestTaskMonitor)
@@ -16,7 +17,8 @@ async def get_health_stats(db: AsyncSession) -> dict:
         count = result.scalar_one()
         return {"status": "ok", "db": "connected", "sample_count": count}
     except Exception as e:
-        return {"status": "error", "db": str(e), "sample_count": 0}
+        logger.warning("health_check_db_failed", error=str(e))
+        return {"status": "error", "db": "unavailable", "sample_count": 0}
 
 
 async def get_data_freshness(
@@ -43,12 +45,17 @@ async def get_data_freshness(
     if raw_db is not None:
         # run_finished_at 自 2026-07-01 迁移(cmc_rd_tstz)起是 TIMESTAMPTZ，直接返回即可
         # 带时区序列化；再套 AT TIME ZONE 'UTC' 会剥掉时区，前端按本地时区解析慢 8 小时。
-        etl_row = (await raw_db.execute(text(
-            "SELECT MAX(run_finished_at) AS finished_at "
-            "FROM meta.etl_run "
-            "WHERE status = 'SUCCESS' AND job_name = 'rd_lims_etl_samplemanager'"
-        ))).mappings().first()
-        etl_last_run_at = etl_row["finished_at"] if etl_row else None
+        # raw 库连接抖动时优雅降级返回 None，避免影响整条新鲜度接口。
+        try:
+            etl_row = (await raw_db.execute(text(
+                "SELECT MAX(run_finished_at) AS finished_at "
+                "FROM meta.etl_run "
+                "WHERE status = 'SUCCESS' AND job_name = 'rd_lims_etl_samplemanager'"
+            ))).mappings().first()
+            etl_last_run_at = etl_row["finished_at"] if etl_row else None
+        except Exception as e:
+            logger.warning("data_freshness_raw_db_degraded", error=str(e))
+            etl_last_run_at = None
 
     return {
         "db_name": db_name,
@@ -682,13 +689,15 @@ async def get_workload_kpi(
           AND {group_sql}
     """
 
-    # method_codes that appear in the window but have no std_minutes defined
+    # method_codes that appear in the window (non-cancelled) but have no std_minutes defined
     sql_missing = f"""
         SELECT DISTINCT v.method_code
         FROM mart.v_test_task_monitor v
         LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
-        WHERE m.method_code IS NULL
+        WHERE m.std_minutes IS NULL
           AND v.method_code IS NOT NULL
+          AND UPPER(COALESCE(v.sample_status,'')) NOT IN ('X','U')
+          AND UPPER(COALESCE(v.test_status,  '')) NOT IN ('X','U')
           AND (
               (v.sample_received_dt >= CAST(:start AS date)
                AND v.sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day'))
@@ -987,39 +996,49 @@ async def get_sample_list(
         "limit": page_size,
     }
 
+    # 未送样（U）样品尚未收样，received_dt 通常为空，改按请验时间 request_dt 筛选；其余按收样时间 received_dt
+    date_col = "s.request_dt" if status_filter == "unsubmitted" else "s.received_dt"
+    # group_sql 内列名未加表前缀，这里限定为 s.group_id 避免与 dim_employee.group_id 冲突
+    s_group_sql = group_sql.replace("group_id", "s.group_id") if group_sql != "TRUE" else "TRUE"
+
     where_parts = [
-        "received_dt >= CAST(:start AS date)",
-        "received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')",
-        group_sql,
+        f"{date_col} >= CAST(:start AS date)",
+        f"{date_col} < (CAST(:end_date AS date) + INTERVAL '1 day')",
+        s_group_sql,
     ]
 
     if status_filter == "completed":
-        where_parts.append("authorised_dt IS NOT NULL")
+        where_parts.append("s.authorised_dt IS NOT NULL AND UPPER(COALESCE(s.status,'')) <> 'X'")
     elif status_filter == "inprogress":
         # COALESCE 保留状态为空的行、UPPER 兼容小写状态码，与"全部"分支口径一致
-        where_parts.append("authorised_dt IS NULL AND UPPER(COALESCE(status,'')) NOT IN ('X','U')")
+        where_parts.append("s.authorised_dt IS NULL AND UPPER(COALESCE(s.status,'')) NOT IN ('X','U')")
     elif status_filter == "unsubmitted":
-        where_parts.append("UPPER(COALESCE(status,'')) = 'U'")
+        where_parts.append("UPPER(COALESCE(s.status,'')) = 'U'")
     else:
         # 默认排除取消
-        where_parts.append("UPPER(COALESCE(status,'')) <> 'X'")
+        where_parts.append("UPPER(COALESCE(s.status,'')) <> 'X'")
 
     if project_search:
-        where_parts.append("(project_id ILIKE :project_search OR sample_id ILIKE :project_search)")
+        where_parts.append(
+            "(s.project_id ILIKE :project_search OR s.sample_id ILIKE :project_search OR s.batch_number ILIKE :project_search)"
+        )
         params["project_search"] = f"%{project_search}%"
 
     where_sql = " AND ".join(where_parts)
 
-    sql_count = f"SELECT COUNT(*) FROM mart.v_sample_overview WHERE {where_sql}"
+    sql_count = f"SELECT COUNT(*) FROM mart.v_sample_overview s WHERE {where_sql}"
     sql_data = f"""
-        SELECT sample_id, project_id, sample_name, batch_number, sample_type,
-               received_dt::date AS received_dt,
-               completed_dt::date AS completed_dt,
-               authorised_dt::date AS authorised_dt,
-               tester, group_id, status
-        FROM mart.v_sample_overview
+        SELECT s.sample_id, s.project_id, s.sample_name, s.batch_number, s.sample_type,
+               s.received_dt::date AS received_dt,
+               s.completed_dt::date AS completed_dt,
+               s.authorised_dt::date AS authorised_dt,
+               COALESCE(e.employee_name, s.tester) AS tester,
+               s.group_id, s.status
+        FROM mart.v_sample_overview s
+        LEFT JOIN (SELECT employee_id, employee_name FROM mart.dim_employee) e
+               ON s.tester = e.employee_id
         WHERE {where_sql}
-        ORDER BY received_dt DESC NULLS LAST, sample_id
+        ORDER BY {date_col} DESC NULLS LAST, s.sample_id
         LIMIT :limit OFFSET :offset
     """
 
@@ -1046,11 +1065,15 @@ async def get_method_monthly(
 
     sql = f"""
         WITH month_range AS (
-            SELECT TO_CHAR(
-                DATE_TRUNC('month', NOW()) - (n || ' months')::interval,
-                'YYYY-MM'
-            ) AS ym
-            FROM generate_series(0, :months - 1) AS n
+            SELECT
+                gs::date                         AS m_start,
+                (gs + INTERVAL '1 month')::date  AS m_end,
+                TO_CHAR(gs, 'YYYY-MM')           AS ym
+            FROM generate_series(
+                DATE_TRUNC('month', CURRENT_DATE) - ((:months - 1) || ' months')::interval,
+                DATE_TRUNC('month', CURRENT_DATE),
+                INTERVAL '1 month'
+            ) AS gs
         )
         SELECT
             mr.ym,
@@ -1063,7 +1086,8 @@ async def get_method_monthly(
             ) AS std_hours
         FROM month_range mr
         JOIN mart.v_test_task_monitor v
-            ON TO_CHAR(v.test_authorised_dt, 'YYYY-MM') = mr.ym
+            ON v.test_authorised_dt >= mr.m_start
+           AND v.test_authorised_dt <  mr.m_end
         LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
         WHERE UPPER(COALESCE(v.test_status, '')) NOT IN ('X','U')
           AND {group_sql}

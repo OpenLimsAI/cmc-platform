@@ -1,0 +1,37 @@
+# 变更记录
+
+## 2026-12-22 · 看板 P0 缺陷集中修复、观测日志与门户会话同步
+
+- **问题修复（对应全面体检报告第一阶段 P0）**
+  - 样本总览（`get_sample_list` / `samples/page.tsx`）：「未送样」改按请验日期 `request_dt` 筛选，「已完结」排除取消状态 `X`，新增批号 `batch_number` 模糊搜索，检测员列关联 `dim_employee` 展示姓名。
+  - 员工工时（`get_workload_kpi`）：缺失工时检测改查 `m.std_minutes IS NULL` 并排除 `X/U`，消除字典留空漏报与取消项误报。
+  - 图表防残影与导出：`monthly`、`cycle-time`、`tester` 页 `<ReactECharts>` 统一加 `notMerge={true}`；月度报表透视表新增 CSV 导出；导航栏新增「门户」返回入口。
+  - Admin 后台（`employees.py` / `methods.py` / `admin/page.tsx`）：补齐员工姓名必填与非负工时/正整数时限校验，支持显式清空工时/时限为 `NULL`；方法 Excel 导入新增 `target_days` 列支持，拦截非 `.xlsx` 文件并透传真实报错；方法表与员工表新增实时搜索框。
+  - 会话与错误提示：同步 `cmab-hub` 最新 `cmabSession.ts`（含 `password_change_reason`）；登录页拦截 `must_change_password` 并提示前往 `/mdm/` 改密码；新增 `formatApiError` 区分 `403` 权限提示，不再误报后端未启动。
+- **观测日志与健壮性**
+  - `main.py` 新增轻量请求与慢查询结构化日志中间件（`api_access`，记路径/参数键/耗时/状态码与 `>=500ms` 慢接口标记，无 PII、不落库）。
+  - `get_data_freshness` 增 `raw_db` 异常降级；`/api/v1/health` 异常返回 `503` 且隐藏底层异常堆栈；`get_method_monthly` 改范围连接消除 `TO_CHAR` 索引失效；修正 `backend/Dockerfile` 默认端口为 `8030` 并清理前端 3 条 ESLint 警告。
+- **同步起草数据治理方案**：针对 97 条 Oracle `Test Editing` 物理删项幽灵检项，产出 `cmc-schema-migrations` + `rd-lims-etl` 源端对账与软隔离方案待审批。
+
+## 2026-12-22 · 检验员工作台 V1 评价体系上线实现
+
+- **依据与范围**　严格按 Antigravity 与 GPT 基于 Linux 生产快照（`run_id = 1815`、`as_of = 2026-12-22`）交叉验证后的最终收敛决议（见[统一规范](tester_evaluation_spec.md) §8）改造 `/dashboard/tester`。
+- **变更**
+  - 后端（`tester_service.py` / `schemas/lims/tester.py` / `api/v1/lims/tester.py`）：产出正式改按 `test_completed_dt`（检毕日）归属；个人在手拆分「本人已分配待检毕（要求 `assigned_dt` 非空且早于截止点）」与「检毕待授权（复核环节）」并附标准工时；新增日均标准工时、方案 B 个人检验速度分位（6M 主窗 + `<10` 回退 12M，严排当月，下界阶梯加权中位数，小样本标灰不告警）、分配→检毕实际周期 P90 及慢件数、严格守恒任务消化率（附末 3 工作日集中派单提示）。
+  - 前端（`frontend/app/dashboard/tester/page.tsx` / `frontend/lib/api.ts`）：重构为 4 张主卡片 + 2 项辅助指标条，新增统计期选择器（支持回看近 6 个完整月）、缺失工时方法单列提示与「本人待检」筛选。
+  - 文档与测试：同步更新[统一规范](tester_evaluation_spec.md) §8、[工作台口径](tester_workbench.md)、[项目说明](README.md)与 `tests/test_tester_service.py`（34 项测试全部通过）。
+- **验证**　本地 `pytest`（34/34）、真实 `asyncpg` 联调、`tsc --noEmit`、`eslint`、`next build` 全部通过；Linux `run_id = 1815` 2026-09 至 2026-12 重算结果与交叉验证基线一致（历史月末全组待检 `320 / 362 / 340` 零误差对齐）。
+
+## 2026-12-22 · 检验员评价统一规范首次生产核验
+
+- **依据与范围**　按[统一规范](tester_evaluation_spec.md)核验 V01–V10、EXP-1–4。生产同步批次 1815，主范围 TT7 的 2026 年 9–11 月，12 月至今单列。
+- **发现**　需分清分配操作人与接单人，按源端对账结果隔离未匹配项，区分已分配待检与待授权。生产工作日函数不计起日、计止日。建议按检毕日看产出，同方法历史百分位先作个人趋势，暂缓个人按期率和超额按期率。
+- **验证与交付**　核对生产结构、原始与分析层检项、源端编号、月度任务平衡及两种算法的分位值。报告和 T1–T5 仅在本机 `output/lims-evaluation-20261222-run1815/`，含人员信息的文件不随文档分发。
+- **状态**　已更新文档入口，未改统一规范。尚待第二方独立对照和业务抽查。未修改或测试业务代码，未写入生产库、迁移、部署、提交或推送。
+
+## 2026-12-22 · 检验员工作量与交付效率设计 V0.1
+
+- **需求与原因**　负责人希望在现有 LIMS 看板上区分检验员产出、检验阶段周转和实验室交付，减少跨月授权、方法结构和未结任务对个人比较的影响。工作质量评价不纳入 LIMS。
+- **变更**　新增[设计评审稿](tester_evaluation_design.md)及同版 PDF 阅读副本。在[项目说明](README.md)和[现行工作台口径](tester_workbench.md)中补充入口，注明历史时限覆盖数的日期及开检人为空的解释限制。
+- **验证**　核对本地看板、上游字段映射和统计定义。独立复算七条模拟检项的到期日、跨月归属、标准工时、周期分位数、按期率和周期指数，核对方法构成示例。PDF 共 12 页，已逐页检查版面并核对各节正文和表格。
+- **状态**　仅文档。评审细则、参数和数据覆盖待 Linux 只读核验。未修改或测试业务程序，未连接数据库，未执行迁移或部署，未提交或推送。

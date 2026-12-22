@@ -1,8 +1,9 @@
 import io
+import zipfile
 
 import openpyxl
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,16 +24,16 @@ class MethodItem(BaseModel):
 
 
 class MethodCreate(BaseModel):
-    method_code: str
+    method_code: str = Field(..., min_length=1)
     method_name: str | None = None
-    std_minutes: float | None = None
-    target_days: int | None = None
+    std_minutes: float | None = Field(default=None, ge=0)
+    target_days: int | None = Field(default=None, ge=1)
 
 
 class MethodUpdate(BaseModel):
     method_name: str | None = None
-    std_minutes: float | None = None
-    target_days: int | None = None
+    std_minutes: float | None = Field(default=None, ge=0)
+    target_days: int | None = Field(default=None, ge=1)
 
 
 @router.get("", response_model=list[MethodItem], dependencies=[Depends(verify_admin)])
@@ -100,11 +101,13 @@ async def update_method(
     row = result.scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="未找到该检验方法")
-    if body.method_name is not None:
-        row.method_name = body.method_name
-    if body.std_minutes is not None:
+    if "method_name" in body.model_fields_set:
+        if not body.method_name or not body.method_name.strip():
+            raise HTTPException(status_code=422, detail="方法名称不能为空")
+        row.method_name = body.method_name.strip()
+    if "std_minutes" in body.model_fields_set:
         row.std_minutes = body.std_minutes
-    if body.target_days is not None:
+    if "target_days" in body.model_fields_set:
         row.target_days = body.target_days
     row.updated_by = user.username
     await db.commit()
@@ -118,8 +121,13 @@ async def upload_methods(
     db: AsyncSession = Depends(get_mdm_db),
     user: CurrentUser = Depends(verify_admin),
 ):
+    if file.filename and not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="仅支持 .xlsx 格式的 Excel 文件，请另存为 .xlsx 后重试")
     content = await file.read()
-    wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
+    except (zipfile.BadZipFile, OSError, ValueError):
+        raise HTTPException(status_code=400, detail="Excel 文件无法解析，请确认是有效的 .xlsx 文件")
 
     sheet_name = "method_hours" if "method_hours" in wb.sheetnames else wb.sheetnames[0]
     ws = wb[sheet_name]
@@ -139,6 +147,14 @@ async def upload_methods(
     except (ValueError, StopIteration) as e:
         raise HTTPException(status_code=422, detail=f"Excel 列名无法识别: {e}")
 
+    col_target = next(
+        (
+            i + 1 for i, h in enumerate(headers)
+            if h and ("target_days" in str(h).lower() or "时限" in str(h) or "期限" in str(h))
+        ),
+        None,
+    )
+
     # 按 method_code 去重（同码取最后一行）：同一 VALUES 里重复主键会让
     # ON CONFLICT DO UPDATE 报 "cannot affect row a second time" 整体 500
     rows: dict[str, dict] = {}
@@ -147,6 +163,7 @@ async def upload_methods(
         code = row[col_code - 1]
         name = row[col_name - 1]
         mins_raw = row[col_min - 1]
+        tgt_raw = row[col_target - 1] if col_target else None
         if not code or not name:
             continue
         if mins_raw is None or (isinstance(mins_raw, str) and not mins_raw.strip()):
@@ -154,17 +171,36 @@ async def upload_methods(
         else:
             try:
                 mins = round(float(mins_raw), 2)
+                if mins < 0:
+                    bad_rows.append(f"第 {idx} 行工时“{mins_raw}”不能为负数")
+                    continue
             except (TypeError, ValueError):
                 bad_rows.append(f"第 {idx} 行工时“{mins_raw}”不是数字")
                 continue
-        rows[str(code)] = {
-            "method_code": str(code), "method_name": str(name), "std_minutes": mins,
-            "created_by": user.username, "updated_by": user.username,
+        if tgt_raw is None or (isinstance(tgt_raw, str) and not tgt_raw.strip()):
+            tgt = None
+        else:
+            try:
+                tgt_f = float(tgt_raw)
+                tgt = int(tgt_f)
+                if tgt < 1 or tgt != tgt_f:
+                    bad_rows.append(f"第 {idx} 行时限“{tgt_raw}”须为正整数")
+                    continue
+            except (TypeError, ValueError):
+                bad_rows.append(f"第 {idx} 行时限“{tgt_raw}”不是整数")
+                continue
+        rows[str(code).strip()] = {
+            "method_code": str(code).strip(),
+            "method_name": str(name).strip(),
+            "std_minutes": mins,
+            "target_days": tgt,
+            "created_by": user.username,
+            "updated_by": user.username,
         }
 
     if bad_rows:
         shown = "；".join(bad_rows[:5]) + ("…" if len(bad_rows) > 5 else "")
-        raise HTTPException(status_code=422, detail=f"Excel 有 {len(bad_rows)} 行工时无法解析：{shown}")
+        raise HTTPException(status_code=422, detail=f"Excel 有 {len(bad_rows)} 行数据无法解析：{shown}")
     if not rows:
         raise HTTPException(status_code=422, detail="Excel 中无有效数据行")
 
@@ -173,8 +209,9 @@ async def upload_methods(
         index_elements=["method_code"],
         set_={
             "method_name": stmt.excluded.method_name,
-            # 文件里工时留空 = 不改动，不把库里已维护的工时清成 NULL
+            # 文件里工时/时限留空 = 不改动，不把库里已维护的值清成 NULL
             "std_minutes": func.coalesce(stmt.excluded.std_minutes, DimMethod.std_minutes),
+            "target_days": func.coalesce(stmt.excluded.target_days, DimMethod.target_days),
             "deleted_at": None,
             "deleted_by": None,
             # ON CONFLICT 不触发 ORM onupdate，审计字段要显式写

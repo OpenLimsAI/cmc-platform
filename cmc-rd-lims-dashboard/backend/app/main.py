@@ -1,7 +1,8 @@
-# FastAPI 应用入口：注册路由、异常处理器、启动/关闭事件
+# FastAPI 应用入口：注册路由、异常处理器、轻量使用/慢请求日志、启动/关闭事件
+import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
@@ -29,10 +30,39 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="CMC R&D LIMS Dashboard API",
-    description="CMC 研发 LIMS 检验进度与考核看板后端（读 cmc_analytics.mart，写 cmc_analytics.mdm）",
-    version="0.1.0",
+    description="CMC 研发 LIMS 检验进度与考核看板后端（读 cmc_analytics.mart，写 cmc_analytics.dim）",
+    version="0.2.0",
     lifespan=lifespan,
 )
+
+SLOW_API_MS = 500.0
+
+
+@app.middleware("http")
+async def api_telemetry_middleware(request: Request, call_next):
+    """轻量接口使用与慢查询观测日志：仅记路径/参数键/耗时/状态码，不落库、不记录敏感信息。"""
+    path = request.url.path
+    if not path.startswith("/api/v1/"):
+        return await call_next(request)
+    t0 = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        if path != "/api/v1/health":
+            log_fn = logger.warning if (dur_ms >= SLOW_API_MS or status_code >= 500) else logger.info
+            log_fn(
+                "api_access",
+                method=request.method,
+                path=path,
+                query_keys=sorted(set(request.query_params.keys())),
+                status_code=status_code,
+                duration_ms=dur_ms,
+                slow=(dur_ms >= SLOW_API_MS),
+            )
 
 app.add_middleware(
     CORSMiddleware,

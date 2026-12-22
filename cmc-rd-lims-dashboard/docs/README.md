@@ -107,12 +107,16 @@ cd frontend && pnpm dev
 | 页面 | 路径 | 主要数据来源 |
 |---|---|---|
 | 概况 | `/dashboard/overview` | `mart.vw_test_task_monitor` |
-| 检验员工作台 | `/dashboard/tester` | `mart.vw_test_task_monitor` + `mart.dim_method` + `mart.dim_employee`（口径见 `docs/tester_workbench.md`） |
+| 检验员工作台 | `/dashboard/tester` | `mart.v_test_task_monitor` + `mart.dim_method` + `mart.dim_employee`（[现行统计口径](tester_workbench.md)） |
 | 员工工时 | `/dashboard/workload` | `mart.vw_test_task_monitor` + `mart.dim_method` + `mart.dim_employee` |
 | 检验周期 | `/dashboard/cycle-time` | `mart.vw_test_task_monitor` + `mart.dim_method` |
 | 超期未检 | `/dashboard/overdue` | `mart.vw_test_task_monitor` |
 | 样本总览 | `/dashboard/samples` | `mart.vw_sample_overview` |
 | 方法月报 | `/dashboard/monthly` | `mart.vw_test_task_monitor` |
+
+### 检验员评价设计
+
+评价体系设计、生产核验与双模型交叉验证最终收敛口径见[检验员评价统一规范](tester_evaluation_spec.md) §8，工作台 V1 现行实现见[检验员工作台口径](tester_workbench.md)（已切按检毕日归属产出、在手拆分待检/待授权、方案 B 速度分位）。[V0.1 评审稿](tester_evaluation_design.md)保留作历史参考，变更详见[变更记录](CHANGELOG.md)。
 
 ---
 

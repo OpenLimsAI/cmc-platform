@@ -29,6 +29,15 @@ function LoginInner() {
     try {
       const data = await login(username.trim(), password)
       setToken(data.access_token, data.user) // 同时落 cmab_user，供门户/其他子系统共用
+      if (data.user?.must_change_password) {
+        const why =
+          data.user.password_change_reason === "expired"
+            ? "您的密码已过期"
+            : "您当前使用的是临时密码"
+        setError(`${why}，请先前往 MDM Portal（/mdm/）修改密码后再进入看板。`)
+        setLoading(false)
+        return
+      }
       // redirect 只允许站内相对路径，防开放重定向（"//evil.com" 也要挡）
       const raw = searchParams.get("redirect") || "/dashboard/overview"
       router.replace(raw.startsWith("/") && !raw.startsWith("//") ? raw : "/dashboard/overview")

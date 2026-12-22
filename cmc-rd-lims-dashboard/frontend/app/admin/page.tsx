@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import api, { logout } from "@/lib/api"
+import { useEffect, useMemo, useRef, useState } from "react"
+import api, { formatApiError, logout } from "@/lib/api"
 import { getToken, getUser, isAdmin, withBase, type AuthUser } from "@/lib/auth"
 import { Button } from "@/components/ui/button"
 import { Pencil, Check, X, Upload, Plus } from "lucide-react"
@@ -89,19 +89,23 @@ function UploadButton({ url, onDone }: { url: string; onDone: () => void }) {
       })
       setStatus(`已更新 ${data.upserted} 条`)
       onDone()
-    } catch {
-      setStatus("上传失败")
+    } catch (err) {
+      setStatus(formatApiError(err, "上传失败"))
     }
     e.target.value = ""
   }
 
   return (
     <div className="flex items-center gap-2">
-      <input ref={ref} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleFile} />
+      <input ref={ref} type="file" accept=".xlsx" className="hidden" onChange={handleFile} />
       <Button variant="outline" size="sm" onClick={() => ref.current?.click()}>
-        <Upload size={14} className="mr-1" /> 导入 Excel
+        <Upload size={14} className="mr-1" /> 导入 Excel (.xlsx)
       </Button>
-      {status && <span className="text-xs text-gray-500">{status}</span>}
+      {status && (
+        <span className={`text-xs ${status.startsWith("已更新") || status === "上传中…" ? "text-gray-500" : "text-red-500"}`}>
+          {status}
+        </span>
+      )}
     </div>
   )
 }
@@ -109,6 +113,7 @@ function UploadButton({ url, onDone }: { url: string; onDone: () => void }) {
 // --- methods tab ---
 function MethodsTab() {
   const [rows, setRows] = useState<MethodItem[]>([])
+  const [search, setSearch] = useState("")
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
   const [newRow, setNewRow] = useState({ method_code: "", method_name: "", std_minutes: "", target_days: "" })
@@ -132,10 +137,24 @@ function MethodsTab() {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉取数据的标准写法，loading 初值已是 true
   useEffect(() => { load() }, [])
 
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return rows
+    return rows.filter(
+      (r) =>
+        r.method_code.toLowerCase().includes(q) ||
+        (r.method_name ?? "").toLowerCase().includes(q)
+    )
+  }, [rows, search])
+
   const updateField = async (code: string, field: "method_name" | "std_minutes" | "target_days", val: string) => {
-    const payload = field === "std_minutes" ? { std_minutes: parseFloat(val) }
-      : field === "target_days" ? { target_days: val ? parseInt(val) : null }
-      : { method_name: val }
+    const trimmed = val.trim()
+    const payload =
+      field === "std_minutes"
+        ? { std_minutes: trimmed ? parseFloat(trimmed) : null }
+        : field === "target_days"
+        ? { target_days: trimmed ? parseInt(trimmed, 10) : null }
+        : { method_name: trimmed }
     const { data } = await api.put<MethodItem>(`/api/v1/admin/methods/${encodeURIComponent(code)}`, payload)
     setRows((prev) => prev.map((r) => (r.method_code === code ? data : r)))
   }
@@ -161,8 +180,19 @@ function MethodsTab() {
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-between items-center">
-        <p className="text-sm text-gray-500">共 {rows.length} 条方法</p>
+      <div className="flex flex-wrap justify-between items-center gap-2">
+        <div className="flex items-center gap-3">
+          <p className="text-sm text-gray-500">
+            共 {rows.length} 条方法{search.trim() ? `（匹配 ${filteredRows.length} 条）` : ""}
+          </p>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索方法编码 / 名称"
+            className="border rounded px-2.5 py-1 text-xs text-gray-700 w-52 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+          />
+        </div>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => { setAdding(true); setSaveError("") }}>
             <Plus size={14} className="mr-1" /> 新增
@@ -234,7 +264,7 @@ function MethodsTab() {
                   </td>
                 </tr>
               )}
-              {rows.map((r) => (
+              {filteredRows.map((r) => (
                 <tr key={r.method_code} className="hover:bg-gray-50">
                   <td className="px-3 py-1.5 text-gray-400 font-mono text-xs">{r.method_code}</td>
                   <td className="px-3 py-1.5">
@@ -259,6 +289,7 @@ function MethodsTab() {
 // --- employees tab ---
 function EmployeesTab() {
   const [rows, setRows] = useState<EmployeeItem[]>([])
+  const [search, setSearch] = useState("")
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
   const [newRow, setNewRow] = useState({ employee_id: "", employee_name: "", department: "" })
@@ -290,13 +321,25 @@ function EmployeesTab() {
     setRows((prev) => prev.map((r) => (r.employee_id === id ? data : r)))
   }
 
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return rows
+    return rows.filter(
+      (r) =>
+        r.employee_id.toLowerCase().includes(q) ||
+        (r.employee_name ?? "").toLowerCase().includes(q) ||
+        (r.department ?? "").toLowerCase().includes(q)
+    )
+  }, [rows, search])
+
   const saveNew = async () => {
     if (!newRow.employee_id.trim()) { setSaveError("员工 ID 不能为空"); return }
+    if (!newRow.employee_name.trim()) { setSaveError("员工姓名不能为空"); return }
     setSaveError("")
     try {
       const { data } = await api.post<EmployeeItem>("/api/v1/admin/employees", {
         employee_id: newRow.employee_id.trim(),
-        employee_name: newRow.employee_name.trim() || null,
+        employee_name: newRow.employee_name.trim(),
         department: newRow.department.trim() || null,
       })
       setRows((prev) => [data, ...prev])
@@ -310,8 +353,19 @@ function EmployeesTab() {
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-between items-center">
-        <p className="text-sm text-gray-500">共 {rows.length} 名员工</p>
+      <div className="flex flex-wrap justify-between items-center gap-2">
+        <div className="flex items-center gap-3">
+          <p className="text-sm text-gray-500">
+            共 {rows.length} 名员工{search.trim() ? `（匹配 ${filteredRows.length} 名）` : ""}
+          </p>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索工号 / 姓名 / 部门"
+            className="border rounded px-2.5 py-1 text-xs text-gray-700 w-52 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+          />
+        </div>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => { setAdding(true); setSaveError("") }}>
             <Plus size={14} className="mr-1" /> 新增
@@ -371,7 +425,7 @@ function EmployeesTab() {
                   </td>
                 </tr>
               )}
-              {rows.map((r) => (
+              {filteredRows.map((r) => (
                 <tr key={r.employee_id} className="hover:bg-gray-50">
                   <td className="px-3 py-1.5 text-gray-400 font-mono text-xs">{r.employee_id}</td>
                   <td className="px-3 py-1.5">
@@ -428,7 +482,6 @@ export default function AdminPage() {
         </div>
         <button
           className="text-sm text-gray-400 hover:text-gray-600"
-          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 登出后整页刷新以清空全部内存态，属有意为之
           onClick={async () => { await logout(); window.location.href = withBase("/login") }}
         >
           退出登录

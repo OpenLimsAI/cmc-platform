@@ -4,7 +4,7 @@ import io
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_export
@@ -61,7 +61,10 @@ health_router = APIRouter()
 
 @health_router.get("/health", response_model=HealthResponse, summary="健康检查（含数据库连通性）")
 async def health_check(db: AsyncSession = Depends(get_analytics_db)):
-    return await get_health_stats(db)
+    res = await get_health_stats(db)
+    if res["status"] != "ok":
+        return JSONResponse(status_code=503, content=res)
+    return res
 
 
 @router.get(
