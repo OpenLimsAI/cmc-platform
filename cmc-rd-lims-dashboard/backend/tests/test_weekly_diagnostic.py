@@ -34,9 +34,9 @@ def test_method_snapshot_hash_and_diff():
 def test_parse_etl_reconcile_runs_detects_aborted_even_when_etl_success():
     """GPT 复核风险 #3：主流程 SUCCESS 不代表对账成功，必须独立识别 ABORTED / ERROR。"""
     runs = [
-        {"run_id": 1820, "status": "SUCCESS", "message": "ok; reconcile=applied(del=2,res=1)"},
+        {"run_id": 1820, "status": "SUCCESS", "message": "ok; reconcile[applied]: deleted=2, resurrected=1"},
         {"run_id": 1819, "status": "SUCCESS", "message": "ok; reconcile=ABORTED(over limit)"},
-        {"run_id": 1818, "status": "SUCCESS", "message": "ok; reconcile=dry_run(del=0,res=0)"},
+        {"run_id": 1818, "status": "SUCCESS", "message": "ok; reconcile[dry_run]: deleted=0, resurrected=0"},
     ]
     res = wd.parse_etl_reconcile_runs(runs)
     assert res["reconcile_outcomes"]["applied"] == 1

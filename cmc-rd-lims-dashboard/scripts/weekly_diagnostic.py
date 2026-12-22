@@ -142,15 +142,17 @@ def parse_etl_reconcile_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
         elif "reconcile=ERROR" in msg:
             reconcile_counts["error"] += 1
             abnormal_runs.append({"run_id": r["run_id"], "kind": "reconcile_error", "status": st})
-        elif "reconcile=dry_run" in msg:
+        elif "reconcile[dry_run]" in msg or "reconcile=dry_run" in msg:
             reconcile_counts["dry_run"] += 1
-        elif "reconcile=applied" in msg:
+        elif "reconcile[applied]" in msg or "reconcile=applied" in msg:
             reconcile_counts["applied"] += 1
-            m_del = re.search(r"reconcile=applied\(del=(\d+),res=(\d+)\)", msg)
+            m_del = re.search(r"deleted=(\d+),\s*resurrected=(\d+)", msg) or re.search(
+                r"reconcile=applied\(del=(\d+),res=(\d+)\)", msg
+            )
             if m_del:
                 newly_deleted_sum += int(m_del.group(1))
                 resurrected_sum += int(m_del.group(2))
-        elif "reconcile=skipped" in msg or "reconcile=" not in msg:
+        else:
             reconcile_counts["skipped_or_unrecorded"] += 1
 
         if st != "SUCCESS":
