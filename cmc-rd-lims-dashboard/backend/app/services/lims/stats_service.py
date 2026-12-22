@@ -802,7 +802,11 @@ async def get_overdue(
     end_excl = "(CAST(:end_date AS date) + INTERVAL '1 day')"
     unsub_cond = f"""
         request_dt < {end_excl}
-        AND (sample_received_dt IS NULL OR sample_received_dt >= {end_excl})
+        AND (
+            UPPER(COALESCE(test_status, '')) = 'U'
+            OR sample_received_dt IS NULL
+            OR sample_received_dt >= {end_excl}
+        )
         AND UPPER(COALESCE(sample_status, '')) <> 'X'
         AND UPPER(COALESCE(test_status,   '')) <> 'X'
     """
@@ -864,7 +868,11 @@ async def get_overdue(
         FROM mart.v_test_task_monitor v
         LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
         WHERE v.request_dt < {end_excl}
-          AND (v.sample_received_dt IS NULL OR v.sample_received_dt >= {end_excl})
+          AND (
+              UPPER(COALESCE(v.test_status, '')) = 'U'
+              OR v.sample_received_dt IS NULL
+              OR v.sample_received_dt >= {end_excl}
+          )
           AND UPPER(COALESCE(v.sample_status, '')) <> 'X'
           AND UPPER(COALESCE(v.test_status,   '')) <> 'X'
           AND {group_sql}

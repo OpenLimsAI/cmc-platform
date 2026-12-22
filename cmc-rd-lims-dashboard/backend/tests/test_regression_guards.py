@@ -89,9 +89,10 @@ def test_admin_pydantic_validation_and_nullable_clear():
 
 
 def test_overdue_historical_backtracking_and_workday_units():
-    """超期未检顶部 4 卡须按 as_of 回溯快照，且明细表 overdue_days 统一使用工作日。"""
+    """超期未检顶部 4 卡须按 as_of 回溯快照，保留 status='U'（源库 U 态也有登录收样时间），且明细表统一用工作日。"""
     src_ov = inspect.getsource(stats_service.get_overdue)
     assert "test_authorised_dt IS NULL OR test_authorised_dt >=" in src_ov
+    assert "UPPER(COALESCE(test_status, '')) = 'U'" in src_ov
     assert "sample_received_dt IS NULL OR sample_received_dt >=" in src_ov
 
     src_list = inspect.getsource(stats_service.get_overdue_list)
