@@ -8,7 +8,7 @@ import { Pencil, Check, X, Upload, Plus, Sparkles, ChevronDown, ChevronUp } from
 
 // ---------- types ----------
 interface MethodItem { method_code: string; method_name: string | null; std_minutes: number | null; target_days: number | null }
-interface DiscoveredMethodItem { method_code: string; method_name: string; tests_n: number; groups: string[]; last_received_dt: string | null }
+interface DiscoveredMethodItem { method_code: string; method_name: string; tests_n: number; groups: string[]; last_received_dt: string | null; was_deleted?: boolean }
 interface EmployeeItem { employee_id: string; employee_name: string | null; department: string | null }
 
 // --- inline-editable cell ---
@@ -244,27 +244,52 @@ function MethodsTab() {
     )
   }, [rows, search])
 
+  const parseStrictPositiveInt = (raw: string): number | null => {
+    const t = raw.trim()
+    if (!t) return null
+    if (!/^[1-9]\d*$/.test(t)) {
+      throw new Error("检验期限必须为正整数（如 3、14，不支持小数）")
+    }
+    return Number(t)
+  }
+
   const updateField = async (code: string, field: "method_name" | "std_minutes" | "target_days", val: string) => {
     const trimmed = val.trim()
-    const payload =
-      field === "std_minutes"
-        ? { std_minutes: trimmed ? parseFloat(trimmed) : null }
-        : field === "target_days"
-        ? { target_days: trimmed ? parseInt(trimmed, 10) : null }
-        : { method_name: trimmed }
+    let payload: Record<string, string | number | null>
+    if (field === "std_minutes") {
+      if (trimmed && (!/^\d+(\.\d+)?$/.test(trimmed) || Number(trimmed) < 0)) {
+        throw { response: { data: { detail: "标准工时必须为非负数字" } } }
+      }
+      payload = { std_minutes: trimmed ? Number(trimmed) : null }
+    } else if (field === "target_days") {
+      try {
+        payload = { target_days: parseStrictPositiveInt(trimmed) }
+      } catch (e) {
+        throw { response: { data: { detail: (e as Error).message } } }
+      }
+    } else {
+      payload = { method_name: trimmed }
+    }
     const { data } = await api.put<MethodItem>(`/api/v1/admin/methods/${encodeURIComponent(code)}`, payload)
     setRows((prev) => prev.map((r) => (r.method_code === code ? data : r)))
   }
 
   const saveNew = async () => {
     if (!newRow.method_code.trim()) { setSaveError("方法编码不能为空"); return }
+    let parsedTarget: number | null = null
+    try {
+      parsedTarget = parseStrictPositiveInt(newRow.target_days)
+    } catch (e) {
+      setSaveError((e as Error).message)
+      return
+    }
     setSaveError("")
     try {
       const { data } = await api.post<MethodItem>("/api/v1/admin/methods", {
         method_code: newRow.method_code.trim(),
         method_name: newRow.method_name.trim() || null,
-        std_minutes: newRow.std_minutes ? parseFloat(newRow.std_minutes) : null,
-        target_days: newRow.target_days ? parseInt(newRow.target_days) : null,
+        std_minutes: newRow.std_minutes.trim() ? Number(newRow.std_minutes.trim()) : null,
+        target_days: parsedTarget,
       })
       setRows((prev) => [data, ...prev])
       setDiscovered((prev) => prev.filter((d) => d.method_code !== data.method_code))
@@ -298,7 +323,11 @@ function MethodsTab() {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <select
               value={discoverGroup}
-              onChange={(e) => { setDiscoverLoading(true); setDiscoverGroup(e.target.value) }}
+              onChange={(e) => {
+                setSelectedCodes(new Set())
+                setDiscoverLoading(true)
+                setDiscoverGroup(e.target.value)
+              }}
               className="border border-amber-200 rounded bg-white px-2 py-0.5 text-xs text-gray-700"
               aria-label="筛选未入库方法的检验组"
             >
@@ -310,7 +339,11 @@ function MethodsTab() {
             </select>
             <select
               value={discoverDays}
-              onChange={(e) => { setDiscoverLoading(true); setDiscoverDays(Number(e.target.value)) }}
+              onChange={(e) => {
+                setSelectedCodes(new Set())
+                setDiscoverLoading(true)
+                setDiscoverDays(Number(e.target.value))
+              }}
               className="border border-amber-200 rounded bg-white px-2 py-0.5 text-xs text-gray-700"
               aria-label="筛选未入库方法的时间范围"
             >
@@ -346,7 +379,7 @@ function MethodsTab() {
                   </span>
                   <Button
                     size="sm"
-                    disabled={selectedCodes.size === 0 || importing}
+                    disabled={selectedCodes.size === 0 || importing || discoverLoading}
                     onClick={batchImportSelected}
                     className="h-7 px-3 text-xs"
                   >
@@ -384,7 +417,14 @@ function MethodsTab() {
                             />
                           </td>
                           <td className="px-2.5 py-1.5 font-mono text-gray-800">{d.method_code}</td>
-                          <td className="px-2.5 py-1.5 text-gray-700">{d.method_name || <span className="text-gray-300">（LIMS 名称为空）</span>}</td>
+                          <td className="px-2.5 py-1.5 text-gray-700">
+                            {d.method_name || <span className="text-gray-300">（LIMS 名称为空）</span>}
+                            {d.was_deleted && (
+                              <span className="ml-1.5 px-1 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800" title="该方法曾被软删除，加入后将恢复原记录">
+                                曾软删除
+                              </span>
+                            )}
+                          </td>
                           <td className="px-2.5 py-1.5 text-right tabular-nums font-medium text-amber-800">{d.tests_n}</td>
                           <td className="px-2.5 py-1.5 text-gray-500">{d.groups.join(", ") || "—"}</td>
                           <td className="px-2.5 py-1.5 text-gray-500 tabular-nums">{d.last_received_dt ?? "—"}</td>
