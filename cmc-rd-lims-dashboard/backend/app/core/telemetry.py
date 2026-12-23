@@ -126,6 +126,10 @@ def write_telemetry_record(record: dict[str, Any], base_dir: Path | None = None)
     try:
         target = base_dir or TELEMETRY_DIR
         target.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(target, 0o750)
+        except OSError:
+            pass
         now = datetime.now(timezone.utc)
         today = now.date()
         payload = {
@@ -136,8 +140,14 @@ def write_telemetry_record(record: dict[str, Any], base_dir: Path | None = None)
         line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
         file_path = target / f"telemetry_{today.strftime('%Y%m%d')}.jsonl"
         with _lock:
+            is_new = not file_path.exists()
             with file_path.open("a", encoding="utf-8") as f:
                 f.write(line)
+            if is_new:
+                try:
+                    os.chmod(file_path, 0o640)
+                except OSError:
+                    pass
             if _last_prune_date != today:
                 _last_prune_date = today
                 prune_old_telemetry_files(target)

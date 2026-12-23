@@ -1,4 +1,4 @@
-# 周度只读诊断脚本核心纯函数单测（方法对比、对账解析、双口径集中检毕簇、匿名遥测聚合、小群体隐私）
+# 周度只读诊断脚本核心算法、跨月基准、时区过滤、对账三分法与归档隔离单测
 import importlib.util
 import json
 from datetime import date, datetime
@@ -31,25 +31,71 @@ def test_method_snapshot_hash_and_diff():
     assert diff["changed"][0]["std_minutes_after"] == 30.0
 
 
-def test_parse_etl_reconcile_runs_detects_aborted_even_when_etl_success():
-    """GPT 复核风险 #3：主流程 SUCCESS 不代表对账成功，必须独立识别 ABORTED / ERROR。"""
-    runs = [
-        {"run_id": 1820, "status": "SUCCESS", "message": "ok; reconcile[applied]: deleted=2, resurrected=1"},
-        {"run_id": 1819, "status": "SUCCESS", "message": "ok; reconcile=ABORTED(over limit)"},
-        {"run_id": 1818, "status": "SUCCESS", "message": "ok; reconcile[dry_run]: deleted=0, resurrected=0"},
+def test_parse_etl_reconcile_runs_three_state_health():
+    """复核纠偏：空记录、全 skipped、全 dry_run、仅有 RUNNING 均不得判为 healthy，必须报 unknown。"""
+    assert wd.parse_etl_reconcile_runs([], etl_fresh_24h=True)["reconcile_status"] == "unknown"
+    assert wd.parse_etl_reconcile_runs(
+        [{"run_id": 1, "status": "SUCCESS", "message": "ok"}], etl_fresh_24h=True
+    )["reconcile_status"] == "unknown"
+    assert wd.parse_etl_reconcile_runs(
+        [{"run_id": 2, "status": "SUCCESS", "message": "ok; reconcile[dry_run]: deleted=0, resurrected=0"}],
+        etl_fresh_24h=True,
+    )["reconcile_status"] == "unknown"
+    assert wd.parse_etl_reconcile_runs(
+        [{"run_id": 3, "status": "RUNNING", "message": ""}], etl_fresh_24h=True
+    )["reconcile_status"] == "unknown"
+
+    # 存在至少 1 次 applied 且 24h 新鲜且无失败 -> healthy
+    ok = wd.parse_etl_reconcile_runs(
+        [{"run_id": 4, "status": "SUCCESS", "message": "ok; reconcile[applied]: deleted=2, resurrected=1"}],
+        etl_fresh_24h=True,
+    )
+    assert ok["reconcile_status"] == "healthy"
+    assert ok["reconcile_healthy"] is True
+    assert ok["newly_marked_deleted_in_etl_msg_7d"] == 2
+    assert ok["resurrected_in_etl_msg_7d"] == 1
+
+    # 存在 ABORTED / ERROR / FAILED / 断流 -> unhealthy
+    bad = wd.parse_etl_reconcile_runs(
+        [
+            {"run_id": 5, "status": "SUCCESS", "message": "ok; reconcile[applied]: deleted=0, resurrected=0"},
+            {"run_id": 4, "status": "SUCCESS", "message": "ok; reconcile=ABORTED(over limit)"},
+        ],
+        etl_fresh_24h=True,
+    )
+    assert bad["reconcile_status"] == "unhealthy"
+    assert bad["reconcile_healthy"] is False
+
+    stale = wd.parse_etl_reconcile_runs(
+        [{"run_id": 5, "status": "SUCCESS", "message": "ok; reconcile[applied]: deleted=0, resurrected=0"}],
+        etl_fresh_24h=False,
+    )
+    assert stale["reconcile_status"] == "unhealthy"
+
+
+def test_cross_month_speed_uses_each_items_own_completion_month():
+    """
+    复核纠偏：跨月滚动窗口必须按每条检项自身的检毕月选历史基准，严禁把 11 月记录放进 11 月自身历史。
+    本例 10 月历史全为 1 天（P90=1），11 月历史全为 10 天（P90=10）：
+      - 11 月检毕且 bd_ac=5 的记录查 10 月历史 -> 严格 > 1 -> 计为慢件；
+      - 12 月检毕且 bd_ac=5 的记录查 10+11 月历史（P90=10）-> 不计慢件。
+    """
+    hist = {
+        ("TT7", "M1"): {
+            "2026-10": {1: 10},
+            "2026-11": {10: 10},
+        }
+    }
+    rows = [
+        {"test_id": "nov1", "group_id": "TT7", "method_code": "M1", "std_minutes": 60.0, "bd_ac": 5, "eval_month": date(2026, 11, 1)},
+        {"test_id": "dec1", "group_id": "TT7", "method_code": "M1", "std_minutes": 60.0, "bd_ac": 5, "eval_month": date(2026, 12, 1)},
     ]
-    res = wd.parse_etl_reconcile_runs(runs)
-    assert res["reconcile_outcomes"]["applied"] == 1
-    assert res["reconcile_outcomes"]["aborted"] == 1
-    assert res["reconcile_outcomes"]["dry_run"] == 1
-    assert res["newly_marked_deleted_7d"] == 2
-    assert res["resurrected_7d"] == 1
-    assert res["reconcile_healthy"] is False
+    res = wd.compute_cross_month_speed_and_cycle(rows, hist)
+    assert res["slow_evaluable_n"] == 2
+    assert res["slow_test_n"] == 1  # 仅 nov1 为慢件；dec1 在含 11 月历史下不慢
 
 
 def test_concentrated_clusters_distinguishes_consecutive_vs_fixed_window():
-    # 00:00, 00:08, 00:16：连续间隔均为 8min（<=10min）应合为 1 簇 3 项；
-    # 固定窗口首条起算 10min：00:00+00:08 为 1 簇 2 项，00:16 落单不构成簇
     recs = [
         ("T1", "M1", datetime(2026, 12, 1, 10, 0, 0)),
         ("T1", "M1", datetime(2026, 12, 1, 10, 8, 0)),
@@ -64,35 +110,75 @@ def test_concentrated_clusters_distinguishes_consecutive_vs_fixed_window():
     assert cl["fixed_window_10m"]["clustered_tests_n"] == 2
 
 
-def test_telemetry_aggregation_marks_p95_observation_when_below_100(tmp_path: Path):
-    f = tmp_path / "telemetry_20261222.jsonl"
-    lines = [
-        json.dumps({"kind": "api_access", "route": "/api/v1/lims/tester/summary", "status_code": 200, "duration_ms": 80.0, "slow": False}),
-        json.dumps({"kind": "api_access", "route": "/api/v1/lims/tester/summary", "status_code": 500, "error_class": "server_error", "duration_ms": 620.0, "slow": True}),
-        json.dumps({"kind": "ui_event", "page": "tester", "action": "page_view", "outcome": "ok", "load_ms": 150.0}),
-    ]
-    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    agg = wd.aggregate_telemetry_logs(tmp_path, as_of=date(2026, 12, 22), lookback_days=7)
-    assert agg["api_total_requests"] == 2
+def test_telemetry_aggregation_handles_utc_vs_beijing_boundary(tmp_path: Path):
+    """
+    复核纠偏：北京时间周一 02:00 对应的 UTC 时间是周日 18:00，落在前一天 UTC 文件里。
+    统计窗为周一 12-21 ~ 周日 12-27（北京时间）时，必须扫相邻文件并按北京时间 ts 精确命中，
+    同时排除落在周日 12-20 23:30（北京时间）的上一周事件。
+    """
+    # 12-20 UTC 文件里有一条北京时间 12-21 02:00（UTC 12-20 18:00）的周一事件 + 一条 12-20 23:30（UTC 12-20 15:30）的旧周事件
+    (tmp_path / "telemetry_20261220.jsonl").write_text(
+        "\n".join([
+            json.dumps({"ts": "2026-12-20T15:30:00+00:00", "kind": "api_access", "route": "/api/v1/old", "status_code": 200, "duration_ms": 10.0, "slow": False}),
+            json.dumps({"ts": "2026-12-20T18:00:00+00:00", "kind": "api_access", "route": "/api/v1/lims/tester/summary", "status_code": 200, "duration_ms": 80.0, "slow": False}),
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    # 12-21 UTC 文件里有一条北京时间 12-21 11:00（UTC 12-21 03:00）的 UI 事件
+    (tmp_path / "telemetry_20261221.jsonl").write_text(
+        json.dumps({"ts": "2026-12-21T03:00:00+00:00", "kind": "ui_event", "page": "tester", "action": "page_view", "outcome": "ok", "load_ms": 150.0}) + "\n",
+        encoding="utf-8",
+    )
+
+    agg = wd.aggregate_telemetry_logs(tmp_path, week_start=date(2026, 12, 21), week_end=date(2026, 12, 27))
+    assert agg["api_total_requests"] == 1
+    assert agg["api_routes"][0]["route"] == "/api/v1/lims/tester/summary"
     assert agg["api_routes"][0]["p95_note"] == "仅供观察 (n<100)"
-    assert agg["api_routes"][0]["error_rate_pct"] == 50.0
     assert agg["ui_load_p50_ms_by_page"]["tester"] == 150.0
 
 
-def test_small_group_privacy_suppresses_below_five():
-    suppressed = wd.apply_small_group_privacy(4, {"total_completed_tests": 100})
-    assert suppressed["small_group_suppressed"] is True
-    assert "total_completed_tests" not in suppressed
+def test_load_past_archives_isolates_group_version_trial_and_future_weeks(tmp_path: Path):
+    """复核纠偏：回算 W52 时绝不能选入未来周 W53、其他检验组、试运行归档或非完整周。"""
+    cases = [
+        ("2026-W53", {"group_id": "TT7", "metric_version": "v1.0", "trial": False, "is_complete_week": True}),  # 未来周 -> 排除
+        ("2026-W51", {"group_id": "QD",  "metric_version": "v1.0", "trial": False, "is_complete_week": True}),  # 他组 -> 排除
+        ("2026-W50", {"group_id": "TT7", "metric_version": "v1.0", "trial": True,  "is_complete_week": True}),  # 试运行 -> 排除
+        ("2026-W49", {"group_id": "TT7", "metric_version": "v1.0", "trial": False, "is_complete_week": True}),  # 唯一有效
+    ]
+    for w, mf in cases:
+        d = tmp_path / w
+        d.mkdir()
+        (d / "diagnostic.json").write_text(json.dumps({"manifest": mf}), encoding="utf-8")
 
-    visible = wd.apply_small_group_privacy(5, {"total_completed_tests": 100})
-    assert visible["small_group_suppressed"] is False
-    assert visible["total_completed_tests"] == 100
+    found = wd.load_past_archives(tmp_path, current_week_id="2026-W52", group_id="TT7", metric_version="v1.0")
+    assert [w for w, _ in found] == ["2026-W49"]
 
 
-def test_weekly_diagnostic_uses_real_mart_view_and_read_only_session():
+def test_full_report_privacy_suppresses_below_five():
+    diag = {
+        "manifest": {},
+        "historical_revision_drift": {"prev_full_month": "2026-11"},
+        "concentrated_completion_clusters_30d": {"total_completed_tests": 50},
+        "task_flow_health": {"starter_vs_u_person_by": {"available": True, "mismatch_n": 2}},
+    }
+    sup = wd.enforce_full_report_privacy(diag, active_testers_n=4)
+    assert sup["manifest"]["small_group_suppressed"] is True
+    assert sup["historical_revision_drift"]["small_group_suppressed"] is True
+    assert sup["concentrated_completion_clusters_30d"]["small_group_suppressed"] is True
+    assert sup["task_flow_health"]["starter_vs_u_person_by"]["available"] is False
+
+
+def test_default_last_completed_sunday_and_sql_guards():
+    # 2026-12-28 是周一 -> 返回昨天周日 2026-12-27
+    assert wd.default_last_completed_sunday(date(2026, 12, 28)) == date(2026, 12, 27)
+    # 2026-12-22 是周二 -> 返回上周日 2026-12-20
+    assert wd.default_last_completed_sunday(date(2026, 12, 22)) == date(2026, 12, 20)
+
     src = _SCRIPT_PATH.read_text(encoding="utf-8")
     assert "mart.v_test_task_monitor" in src
     assert "mart.v_test_detail" not in src
     assert "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY" in src
-    assert 'sp["speed_fallback_12m_n"]' in src
-    assert 'sp["actual_cycle_median_days"]' in src
+    # 历史结存必须处理截止日之后才检毕、才分配的记录，并做守恒断言
+    assert "test_completed_dt IS NULL OR test_completed_dt >= ($2::date + INTERVAL '1 day')" in src
+    assert "assigned_dt IS NULL OR assigned_dt >= ($2::date + INTERVAL '1 day')" in src
+    assert "unassigned_n + inprogress_n + pending_auth_n == total_open_n" in src

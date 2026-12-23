@@ -43,6 +43,7 @@ class DiscoveredMethodItem(BaseModel):
     tests_n: int
     groups: list[str]
     last_received_dt: str | None
+    was_deleted: bool = False
 
 
 class BatchImportMethodItem(BaseModel):
@@ -83,11 +84,16 @@ async def discover_uncatalogued_methods(
                     FILTER (WHERE v.group_id IS NOT NULL AND TRIM(v.group_id) <> ''),
                 ARRAY[]::text[]
             ) AS groups,
-            TO_CHAR(MAX(v.sample_received_dt)::date, 'YYYY-MM-DD') AS last_received_dt
+            TO_CHAR(MAX(v.sample_received_dt)::date, 'YYYY-MM-DD') AS last_received_dt,
+            EXISTS (
+                SELECT 1 FROM dim.method_master dm
+                WHERE dm.method_code = TRIM(v.method_code) AND dm.deleted_at IS NOT NULL
+            ) AS was_deleted
         FROM mart.v_test_task_monitor v
         WHERE v.method_code IS NOT NULL
           AND TRIM(v.method_code) <> ''
-          AND v.sample_received_dt >= (CURRENT_DATE - make_interval(days => :days))
+          AND v.sample_received_dt >= (CURRENT_DATE - make_interval(days => :offset_days))
+          AND v.sample_received_dt <  (CURRENT_DATE + INTERVAL '1 day')
           AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X', 'U')
           AND UPPER(COALESCE(v.test_status,   '')) NOT IN ('X', 'U')
           AND NOT EXISTS (
@@ -99,7 +105,7 @@ async def discover_uncatalogued_methods(
         ORDER BY tests_n DESC, MAX(v.sample_received_dt) DESC
         LIMIT 100
     """)
-    rows = (await db.execute(sql, {"days": days})).mappings().all()
+    rows = (await db.execute(sql, {"offset_days": max(0, days - 1)})).mappings().all()
     return [
         DiscoveredMethodItem(
             method_code=r["method_code"],
@@ -107,6 +113,7 @@ async def discover_uncatalogued_methods(
             tests_n=int(r["tests_n"]),
             groups=list(r["groups"] or []),
             last_received_dt=r["last_received_dt"],
+            was_deleted=bool(r["was_deleted"]),
         )
         for r in rows
     ]

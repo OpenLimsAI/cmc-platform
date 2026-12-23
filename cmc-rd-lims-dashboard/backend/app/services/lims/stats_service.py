@@ -934,7 +934,7 @@ async def get_overdue_list(
                                                             THEN 'unauthorized'
                 ELSE 'inprogress'
             END AS overdue_bucket,
-            ({bd_expr})::int AS overdue_days
+            COALESCE(({bd_expr})::int, 0) AS overdue_days
         FROM mart.v_test_task_monitor v
         LEFT JOIN mart.dim_method m ON v.method_code = m.method_code
         -- 只取 employee_id/employee_name，避免 dim_employee.group_id 与 _group_clause 的
@@ -943,8 +943,12 @@ async def get_overdue_list(
                ON v.tester = e.employee_id
         WHERE v.sample_received_dt IS NOT NULL
           AND v.sample_received_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
-          AND v.assigned_dt IS NOT NULL
-          AND v.assigned_dt < (CAST(:end_date AS date) + INTERVAL '1 day')
+          AND (
+              (v.test_completed_dt IS NOT NULL
+               AND v.test_completed_dt < (CAST(:end_date AS date) + INTERVAL '1 day'))
+              OR (v.assigned_dt IS NOT NULL
+                  AND v.assigned_dt < (CAST(:end_date AS date) + INTERVAL '1 day'))
+          )
           AND (v.test_authorised_dt IS NULL
                OR v.test_authorised_dt >= (CAST(:end_date AS date) + INTERVAL '1 day'))
           AND UPPER(COALESCE(v.sample_status, '')) NOT IN ('X','U')

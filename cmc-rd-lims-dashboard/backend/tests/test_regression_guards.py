@@ -135,3 +135,11 @@ def test_admin_method_discover_and_batch_import_guards():
         admin_methods.BatchImportRequest(items=[])
     with pytest.raises(ValidationError):
         admin_methods.BatchImportMethodItem(method_code="PA820011", std_minutes=-5)
+
+
+def test_overdue_detail_retains_pending_auth_without_assigned_dt():
+    """复核纠偏：超期明细表中的检毕待授权项不得因 assigned_dt 为空被过滤（保证与顶部卡片 605==605 守恒）。"""
+    src = inspect.getsource(stats_service.get_overdue_list)
+    assert "v.test_completed_dt IS NOT NULL" in src
+    assert "OR (v.assigned_dt IS NOT NULL" in src
+    assert "COALESCE(({bd_expr})::int, 0)" in src

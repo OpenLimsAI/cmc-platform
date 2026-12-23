@@ -46,10 +46,10 @@
 
 ### 2.2 留存与访问控制
 
-- **原始遥测明细**：`logs/telemetry_YYYYMMDD.jsonl`，按日轮转，程序自动清理 **超过 30 天** 的明细文件（不写入业务数据库）。
-- **周度汇总归档**：`reports/YYYY-Www/`，只存聚合统计且默认不可覆盖，保留 **13 个月** 支持跨年对照。
-- **小群体保护**：周报涉及人员的组级汇总若活跃人数 `< 5`，自动隐藏细分分布防止交叉反推个人。
-- **透明告知**：在检验员工作台页面公开一句话说明：
+- **原始遥测明细**：`logs/telemetry_YYYYMMDD.jsonl`，按日轮转，目录/文件权限收紧为 `0750/0640`（仅服务账号与授权组可读），程序自动清理 **超过 30 天** 的明细文件（不写入业务数据库）。
+- **周度汇总归档**：`reports/YYYY-Www/`，只存聚合统计且默认不可覆盖（权限 `0750/0640`），保留 **13 个月** 支持跨年对照。
+- **小群体保护**：周报涉及人员的组级汇总若活跃人数 `< 5`，整份发给大模型的聚合出口自动隐藏人员相关统计（防止交叉反推个人）。
+- **透明告知**：在看板底栏公开一句话说明：
   > *本系统收集匿名功能使用次数和运行异常，用于改善看板体验。使用统计不关联个人身份，不用于考勤、绩效或人员行为评价。*
 
 ---
@@ -61,7 +61,7 @@
 我们对 Linux 生产库 `cmc_rd.raw_rd_lims_samplemanager.{test,result}`（TT7 2026-09~11 共 7,779 条检毕检项、30,708 条结果行）及 Oracle `LABLIMS` 进行了只读摸底，确凿结论如下：
 
 1. **`raw.test` 批次/仪器字段全空**：`instrument`、`instrument_batch`、`instrument_type`、`preparation`、`preparation_batch` 非空数均为 **0 / 7,779**；`worksheet` 和 `worksheet_position` 恒为 `'0'`；`auto_validate` 恒为 `'F'`。
-2. **`raw.result` 无仪器与整文件导入标识**：`instrument_used` 非空数 **0 / 30,708**；`entered_by` 全为人工账号（如 `250738/Che`、`241244/Ana`）；`entered_on` 分布在 30,394 个不同秒（仅 90 秒出现同秒 2 条检项），不存在单文件同秒整批导入记录。
+2. **`raw.result` 无仪器与整文件导入标识**：`instrument_used` 非空数 **0 / 30,708**；`entered_by` 全为人工账号（合成示例：`EMP_A/Che`、`EMP_B/Ana`）；`entered_on` 分布在 30,394 个不同秒（仅 90 秒出现同秒 2 条检项），不存在单文件同秒整批导入记录。
 3. **Oracle `LABLIMS` 无关联上机批次表**：库中无非空的 `BATCH_*` / `WORKSHEET*` / `CHROM*` / `CDS*` / `EMPOWER*` / `CHROMELEON*` 业务运行表；`INSTRUMENT*` 仅为仪器台账及校准事件表，未与 `TEST`/`RESULT` 建立关联。
 
 **管理决策**：在获得独立业务证据前，**批量工时修正模型（固定准备工时 + 单样边际工时）保持冻结**。周报仅在观察区以 **「集中检毕簇」**（同时统计连续 10 分钟间隔与簇首条 10 分钟固定窗口两种口径）进行纯观察记录，绝不进入个人工时与速度评价。
@@ -80,10 +80,10 @@
 ## 4. 周度运行命令与 Cron 参考
 
 ```bash
-# 手动生成本周只读诊断归档（默认 TT7，不可覆盖已存在归档）
+# 手动生成上一完整自然周（周一至周日）只读诊断归档（默认 TT7，不可覆盖已存在归档）
 cd /opt/cmc-rd-lims-dashboard
 backend/.venv/bin/python scripts/weekly_diagnostic.py --group TT7
 
-# 推荐 Linux 定时任务（每周一早上 07:30 自动执行，避开高峰）
-# 30 7 * * 1 cd /opt/cmc-rd-lims-dashboard && backend/.venv/bin/python scripts/weekly_diagnostic.py --group TT7 >> logs/weekly_diagnostic.log 2>&1
+# 推荐 Linux 定时任务（每周一早上 08:30 自动执行，安排在 08:00 首次 ETL 同步之后，覆盖完整上一自然周）
+# 30 8 * * 1 cd /opt/cmc-rd-lims-dashboard && backend/.venv/bin/python scripts/weekly_diagnostic.py --group TT7 >> logs/weekly_diagnostic.log 2>&1
 ```

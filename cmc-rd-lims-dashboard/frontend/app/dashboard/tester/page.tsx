@@ -410,6 +410,7 @@ export default function TesterPage() {
   const isLoading = listQuery.isLoading || (!!q && (summaryQuery.isLoading || tasksQuery.isLoading))
   const firstError = listQuery.error ?? summaryQuery.error ?? tasksQuery.error
   const isError = listQuery.isError || summaryQuery.isError || tasksQuery.isError
+  const anyQueryError = isError || monthlyQuery.isError
 
   // 精简匿名首屏结果与异常观测（绝不上传检验员、检验组或样品信息）
   const mountTsRef = useRef<number>(0)
@@ -439,13 +440,13 @@ export default function TesterPage() {
     }
   }, [listQuery.isSuccess, testers.length, urlTester, summaryQuery.isSuccess, tasksQuery.isSuccess, allTasks.length, summary?.month_completed_n])
   useEffect(() => {
-    if (isError && !trackedErrorRef.current) {
+    if (anyQueryError && !trackedErrorRef.current) {
       trackedErrorRef.current = true
       trackUiEvent({ page: "tester", action: "load_error", outcome: "error" })
-    } else if (!isError) {
+    } else if (!anyQueryError) {
       trackedErrorRef.current = false
     }
-  }, [isError])
+  }, [anyQueryError])
 
   return (
     <div className="space-y-6">
@@ -795,7 +796,7 @@ export default function TesterPage() {
                       key={f.key}
                       onClick={() => {
                         setFilter(f.key)
-                        trackUiEvent({ page: "tester", action: "filter_click", outcome: "ok" })
+                        trackUiEvent({ page: "tester", action: `filter_${f.key}`, outcome: "ok" })
                       }}
                       className={`px-2.5 py-1 transition-colors ${idx > 0 ? "border-l" : ""} ${
                         filter === f.key ? "bg-indigo-600 text-white" : "text-gray-500 hover:bg-gray-50"
@@ -814,7 +815,7 @@ export default function TesterPage() {
                       key={m}
                       onClick={() => {
                         setViewMode(m)
-                        trackUiEvent({ page: "tester", action: "view_mode_toggle", outcome: "ok" })
+                        trackUiEvent({ page: "tester", action: m === "test" ? "view_test" : "view_sample", outcome: "ok" })
                       }}
                       className={`px-2.5 py-1 transition-colors ${idx > 0 ? "border-l" : ""} ${
                         viewMode === m ? "bg-gray-700 text-white" : "text-gray-500 hover:bg-gray-50"
@@ -826,8 +827,12 @@ export default function TesterPage() {
                 </div>
                 <button
                   onClick={() => {
-                    trackUiEvent({ page: "tester", action: "export_csv", outcome: "ok" })
-                    exportCsv()
+                    try {
+                      exportCsv()
+                      trackUiEvent({ page: "tester", action: "export_csv", outcome: "ok" })
+                    } catch {
+                      trackUiEvent({ page: "tester", action: "export_csv", outcome: "error" })
+                    }
                   }}
                   disabled={filteredTasks.length === 0}
                   className="text-xs text-indigo-600 hover:text-indigo-800 border border-indigo-200 rounded px-2 py-0.5 transition-colors disabled:opacity-40"
