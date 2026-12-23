@@ -7,7 +7,7 @@ import { canAccess } from '@/auth/access'
 import AppTile from '@/components/AppTile'
 import { HUB_APPS } from '@/config/apps'
 import { logoutToLogin, mdmLogout, startSessionGuard } from '@/shared/cmabSession'
-import { useAuth } from '@/stores/authStore'
+import { payloadFromToken, useAuth } from '@/stores/authStore'
 
 // 按时段问候（参考 Claude 首页的 "Evening, how are things?"）
 function greeting(): { hello: string; sub: string } {
@@ -20,12 +20,30 @@ function greeting(): { hello: string; sub: string } {
 }
 
 export default function HubPage() {
-  const { user } = useAuth()
+  const { user, token } = useAuth()
   const navigate = useNavigate()
 
   const visible = HUB_APPS.filter((a) => canAccess(a, user))
-  // 管理员重置密码后发的是临时密码：改完之前哪个系统都不让进（2026-09-11，各后端同步拦）
-  const mustChangePassword = Boolean(user?.must_change_password)
+  // 临时密码或密码过期：改完之前除 MDM 之外的系统都不让进（各后端同步 403 拦）
+  const tokenClaims = token ? payloadFromToken(token) : null
+  const mustChangePassword = Boolean(
+    user?.must_change_password ?? tokenClaims?.must_change_password,
+  )
+  const rawReason = user?.password_change_reason ?? tokenClaims?.password_change_reason
+  const passwordChangeReason =
+    rawReason === 'temporary' || rawReason === 'expired' ? rawReason : null
+  const lockAlertMessage =
+    passwordChangeReason === 'expired'
+      ? '你的密码已超过有效期，请先修改'
+      : passwordChangeReason === 'temporary'
+        ? '你用的是临时密码，请先修改'
+        : '当前密码需要更新，请先修改'
+  const lockTileTitle =
+    passwordChangeReason === 'expired'
+      ? '密码已超过有效期，请先在主数据 MDM 修改密码'
+      : passwordChangeReason === 'temporary'
+        ? '请先在主数据 MDM 修改临时密码'
+        : '请先在主数据 MDM 修改密码'
   // 没权限的应用直接不显示，也不提示「另有 N 个未显示」（负责人 2026-09-04）
 
   // 会话守卫：空闲超时自动登出 / 通行证快到期静默续期 / 别的标签页登出跟着退（规则由 MDM 会话策略配置）
@@ -62,7 +80,7 @@ export default function HubPage() {
             type="warning"
             showIcon
             style={{ marginBottom: 20 }}
-            message="你用的是临时密码，请先修改"
+            message={lockAlertMessage}
             description={
               <span>
                 改完才能进其他系统（现在其他图标是灰的，点不开）。去 <a href="/mdm/">主数据 MDM</a> 修改。
@@ -92,8 +110,13 @@ export default function HubPage() {
             style={{ '--cols': Math.min(visible.length, 4) } as React.CSSProperties}
           >
             {visible.map((a) => (
-              // 临时密码没改之前，除 MDM 外一律锁住（后端也会 403，见各系统 auth）
-              <AppTile key={a.id} app={a} locked={mustChangePassword && a.id !== 'mdm'} />
+              // 改密完成之前，除 MDM 外一律锁住（后端也会 403，见各系统 auth）
+              <AppTile
+                key={a.id}
+                app={a}
+                locked={mustChangePassword && a.id !== 'mdm'}
+                lockedTitle={lockTileTitle}
+              />
             ))}
           </div>
         )}

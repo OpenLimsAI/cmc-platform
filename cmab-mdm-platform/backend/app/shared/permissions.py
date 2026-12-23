@@ -187,3 +187,17 @@ def require_all_permissions(*permission_codes: str):
         return user
 
     return checker
+
+
+def require_sys_admin():
+    """仅限系统管理员（SYS_ADMIN）访问。"""
+
+    async def checker(
+        request: Request,
+        user: User = Depends(get_current_user),
+    ) -> User:
+        if not any(r.role_code == "SYS_ADMIN" for r in user.roles):
+            raise PermissionDeniedError("仅系统管理员可查看此内容")
+        return user
+
+    return checker

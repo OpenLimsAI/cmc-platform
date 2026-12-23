@@ -57,6 +57,7 @@ export interface UserMe {
   status: string;
   mfa_enabled: boolean;
   force_password_change?: boolean;
+  password_change_reason?: 'temporary' | 'expired' | null;
   last_login_at?: string | null;
   roles: RoleBrief[];
   permissions: string[];
@@ -76,6 +77,7 @@ export interface LoginResponseUser {
   department?: string | null;
   title?: string | null;
   must_change_password?: boolean;
+  password_change_reason?: 'temporary' | 'expired' | null;
   roles: string[];
   permissions: string[];
 }
@@ -1529,4 +1531,29 @@ export interface CheckSamenessResponse {
     light_chain_hash?: string | null;
     internal_code?: string | null;
   };
+}
+
+// ============== 管理员全员登录记录（仅 SYS_ADMIN）==============
+export interface AdminLoginHistoryItem {
+  login_id: number;
+  user_id?: number | null;
+  username_input: string;
+  full_name?: string | null;
+  department?: string | null;
+  success: boolean;
+  failure_reason?: string | null;
+  ip_address?: string | null;
+  os: string;
+  browser: string;
+  user_agent?: string | null;
+  login_at: string;
+}
+
+export interface AdminLoginHistoryQuery {
+  q?: string;
+  success?: boolean;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  page_size?: number;
 }

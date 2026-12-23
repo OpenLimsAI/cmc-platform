@@ -54,9 +54,12 @@ const { Title, Text } = Typography;
 export function UserListPage() {
   const queryClient = useQueryClient();
   const currentUsername = useAuthStore((s) => s.user?.username);
-  // 部门管理员（DEPT_ADMIN）：后端只返回本部门用户；这里只渲染允许的操作
-  // （分配白名单角色、锁定/解锁），新建/编辑/重置密码按钮不渲染，而不是点了报错。
-  const deptScoped = useAuthStore((s) => s.userAdminScope === 'department');
+  const userAdminScope = useAuthStore((s) => s.userAdminScope);
+  // 正向校验操作范围：仅全公司管理员（SYS_ADMIN / user:manage）渲染新建/编辑/重置密码；
+  // 部门管理员（DEPT_ADMIN）仅渲染本部门白名单角色分配与锁定/解锁；无权账号不渲染任何写入口。
+  const isFullAdmin = userAdminScope === 'all';
+  const deptScoped = userAdminScope === 'department';
+  const canManageUsers = isFullAdmin || deptScoped;
   const myDepartment = useAuthStore((s) => s.user?.department);
 
   const [page, setPage] = useState(1);
@@ -79,12 +82,13 @@ export function UserListPage() {
   const [resetResult, setResetResult] = useState<ResetPasswordResult | null>(null);
 
   // M5.2：角色筛选下拉动态拉取
-  const { options: roleFilterOptions } = useRoleOptions();
+  const { options: roleFilterOptions } = useRoleOptions(canManageUsers);
 
   // 部门下拉候选：取自现有用户的部门（部门管理员只会拿到自己那一个）
   const { data: departments = [] } = useQuery({
     queryKey: ['admin-user-departments'],
     queryFn: adminUsersApi.departments,
+    enabled: isFullAdmin,
     staleTime: 5 * 60_000,
   });
   const applyDept = (v: string) => {
@@ -106,6 +110,7 @@ export function UserListPage() {
     queryKey: ['admin-users', page, pageSize, filters],
     queryFn: () =>
       adminUsersApi.list({ page, page_size: pageSize, ...filters }),
+    enabled: canManageUsers,
   });
 
   const items: UserListItem[] = data?.items ?? [];
@@ -235,7 +240,8 @@ export function UserListPage() {
         const isSelf = r.username === currentUsername;
         // 部门管理员不能锁定/解锁持有 SYS_ADMIN / DEPT_ADMIN 的账号（后端同样拦）
         const lockAllowed =
-          !deptScoped || !r.roles.some((role) => PROTECTED_ROLES.has(role.role_code));
+          isFullAdmin ||
+          (deptScoped && !r.roles.some((role) => PROTECTED_ROLES.has(role.role_code)));
         const lockItems = lockAllowed
           ? r.status === 'locked'
             ? [
@@ -256,17 +262,8 @@ export function UserListPage() {
                 },
               ]
           : [];
-        const menuItems = deptScoped
+        const menuItems = isFullAdmin
           ? [
-              {
-                key: 'roles',
-                icon: <UserSwitchOutlined />,
-                label: '分配角色',
-                onClick: () => openRoleAssign(r.username),
-              },
-              ...(lockItems.length ? [{ type: 'divider' as const }, ...lockItems] : []),
-            ]
-          : [
               {
                 key: 'edit',
                 icon: <EditOutlined />,
@@ -289,7 +286,19 @@ export function UserListPage() {
                 danger: true,
                 onClick: () => confirmReset(r.username),
               },
-            ];
+            ]
+          : deptScoped
+            ? [
+                {
+                  key: 'roles',
+                  icon: <UserSwitchOutlined />,
+                  label: '分配角色',
+                  onClick: () => openRoleAssign(r.username),
+                },
+                ...(lockItems.length ? [{ type: 'divider' as const }, ...lockItems] : []),
+              ]
+            : [];
+        if (menuItems.length === 0) return null;
         return (
           <Dropdown menu={{ items: menuItems }} trigger={['click']}>
             <Button type="text" icon={<MoreOutlined />} />
@@ -325,7 +334,7 @@ export function UserListPage() {
                 : `管理平台账户、角色与登录状态，共 ${total} 个用户`}
             </Text>
           </div>
-          {!deptScoped && (
+          {isFullAdmin && (
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
               新建用户
             </Button>
@@ -359,7 +368,7 @@ export function UserListPage() {
             }}
             options={roleFilterOptions}
           />
-          {!deptScoped && (
+          {isFullAdmin && (
             // 部门：点开列出全部现有部门，也可直接输入（按包含匹配筛，输 TT 出 TT1/TT5/TT7）
             <Select
               showSearch
