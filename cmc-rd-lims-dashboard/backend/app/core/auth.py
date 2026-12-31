@@ -1,9 +1,9 @@
 # 当前用户身份与角色鉴权 —— 从验签通过的 JWT 取用户，按 MDM 角色码分级放行。
 #
 # LIMS 看板三角色（在 MDM /admin/roles 维护、/admin/users 给人挂角色）：
-#   - CMC_LIMS_ANALYST  检验分析员   查看
-#   - CMC_LIMS_CHEMIST  检验化学家   查看 + 导出
-#   - CMC_LIMS_ADMIN    LIMS 管理员  查看 + 导出 + Admin 后台维护
+#   - CMC_LIMS_ANALYST  检验分析员   查看 + 页面当前筛选结果 CSV 导出（2026-12-22 业务确认）
+#   - CMC_LIMS_CHEMIST  检验化学家   查看 + 页面 CSV 导出 + 后端全量待检 Excel 导出（require_export）
+#   - CMC_LIMS_ADMIN    LIMS 管理员  全部查看与导出 + Admin 主数据维护（require_admin）
 # SYS_ADMIN（MDM 全局管理员）恒放行。
 #
 # 两种运行态（由是否配置验签密钥决定，见 security.auth_configured()）：
